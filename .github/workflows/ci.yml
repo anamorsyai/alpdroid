@@ -32,7 +32,7 @@ jobs:
         run: |
           SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           yes | "$SDKM" --licenses > /dev/null || true
-          "$SDKM" "ndk;26.3.11579264" "cmake;3.22.1" "platforms;android-34" "build-tools;34.0.0"
+          "$SDKM" "ndk;26.3.11579264" "cmake;3.22.1" "platforms;android-36" "build-tools;35.0.0"
 
       - name: Native pty_bridge tests
         run: python3 scripts/test_pty_bridge.py
@@ -42,5 +42,14 @@ jobs:
           chmod +x gradlew
           ./gradlew :core-proxy:test :alpbrowser:testDebugUnitTest :app:testDebugUnitTest --no-daemon --stacktrace
 
+      - name: Lint
+        run: ./gradlew :app:lintDebug :alpbrowser:lintDebug --no-daemon --stacktrace
+
       - name: Build debug APK
         run: ./gradlew :app:assembleDebug :alpbrowser:assembleDebug --no-daemon --stacktrace
+
+      # The release variant used to be built only inside the release workflow, so R8/shrinking was
+      # never exercised on a pull request. Unsigned here (no keystore in CI for this job), which is
+      # still a full minify + shrink pass over the real release config.
+      - name: Build release APK (unsigned)
+        run: ./gradlew :app:assembleRelease --no-daemon --stacktrace

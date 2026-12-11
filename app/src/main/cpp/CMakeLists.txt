@@ -8,6 +8,12 @@ project(alpineterm_native C)
 add_executable(pty_bridge pty_bridge.c)
 target_compile_options(pty_bridge PRIVATE -O2 -Wall)
 
+# 16 KB page alignment (Android 15+ devices, and required by Play for targetSdk 35+ updates from
+# Feb 2027): NDK r28+ links this way by default, but this project stays on NDK 26.3, so ask the
+# linker for it explicitly. The proot/lib* binaries fetched from Termux are prebuilt elsewhere and
+# are not affected by this flag (see scripts/fetch_proot.py).
+target_link_options(pty_bridge PRIVATE "-Wl,-z,max-page-size=16384")
+
 # Name the build output libpty_bridge.so (still a plain ELF executable, not a shared object) so
 # AGP's external-native-build step — which only recognizes "lib*.so" outputs, not raw
 # executables — picks it up and merges it into jniLibs on its own, same as any real .so target.

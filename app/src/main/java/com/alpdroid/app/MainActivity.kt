@@ -189,6 +189,7 @@ class MainActivity : Activity() {
         // ever changes for a genuine width/height change again: rotation or an explicit font-size
         // change — both real, deliberate, and nothing like the keyboard's own animation noise.
         WindowCompat.setDecorFitsSystemWindows(window, false)
+        installBackHandling()
 
         setupBottomSheets()
         setupBottomNav()
@@ -542,8 +543,20 @@ class MainActivity : Activity() {
         // briefly semi-transparent at once). That's almost certainly the "black block with hard
         // boundaries" this is fixing — every *view's own* background already matched the theme.
         window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(bg))
-        window.statusBarColor = bg
-        window.navigationBarColor = bg
+        // targetSdk 35+ runs edge-to-edge with transparent system bars, and these two setters are
+        // documented no-ops on Android 15+ — the bars show this app's own background instead. Kept
+        // (guarded) so API 24-34 devices still get bars that match the chosen theme.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+            @Suppress("DEPRECATION")
+            window.statusBarColor = bg
+            @Suppress("DEPRECATION")
+            window.navigationBarColor = bg
+        }
+        // What is still ours to choose on 35+ is the icon color: this chrome is always dark, so the
+        // bar icons stay light on every version.
+        val bars = WindowCompat.getInsetsController(window, rootFrame)
+        bars.isAppearanceLightStatusBars = false
+        bars.isAppearanceLightNavigationBars = false
         rootFrame.setBackgroundColor(bg)
         terminalContainer.setBackgroundColor(bg)
         tabBarScroll.setBackgroundColor(bg)
@@ -4930,17 +4943,37 @@ class MainActivity : Activity() {
             settingsSheetBehavior.state == BottomSheetBehavior.STATE_EXPANDED
     }
 
-    @Suppress("OVERRIDE_DEPRECATION", "DEPRECATION")
-    override fun onBackPressed() {
+    /**
+     * Back, in one place: close the settings sheet, else step up a directory in the file browser
+     * (only closing its sheet once already at a root), else leave the app.
+     */
+    private fun handleBackPress() {
         when {
             settingsSheetBehavior.state != BottomSheetBehavior.STATE_HIDDEN -> hideSettingsSheet()
             // Inside a subdirectory: back navigates up a level first, same as tapping the file
             // browser's own Up button — only closes the sheet once already at a root.
             fileSheetBehavior.state != BottomSheetBehavior.STATE_HIDDEN ->
                 if (!fileBrowserPanel.onBackPressed()) hideFileSheet()
-            else -> super.onBackPressed()
+            else -> finish()
         }
     }
+
+    /**
+     * targetSdk 35+ turns on predictive back, where the system stops calling onBackPressed() and
+     * routes Back to a registered OnBackInvokedCallback instead — without this, Back would go
+     * straight past the sheets and out of the app. Registered with the framework's own dispatcher
+     * (no androidx.activity dependency, and no change of base class on this Activity); API < 33
+     * keeps the onBackPressed() override below, which is still the path those releases take.
+     */
+    private fun installBackHandling() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        onBackInvokedDispatcher.registerOnBackInvokedCallback(
+            android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,
+        ) { handleBackPress() }
+    }
+
+    @Suppress("OVERRIDE_DEPRECATION", "DEPRECATION")
+    override fun onBackPressed() = handleBackPress()
 
     override fun onDestroy() {
         if ((application as AlpineTermApp).services.onChanged === servicesListener) (application as AlpineTermApp).services.onChanged = null

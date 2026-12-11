@@ -10,12 +10,12 @@ plugins {
 // pipeline (that lives in :app) — just browser + proxy + control bridge.
 android {
     namespace = "com.alpdroid.browser"
-    compileSdk = 34
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.alpdroid.browser"
         minSdk = 26 // androidx.webkit.ProxyController + WebView interception
-        targetSdk = 34
+        targetSdk = 36
         versionCode = 27
         versionName = "0.6.15"
     }

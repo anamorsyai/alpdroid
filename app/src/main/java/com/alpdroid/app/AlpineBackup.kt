@@ -327,7 +327,7 @@ object AlpineBackup {
     /** Minimal POSIX ustar writer: directories, regular files, symlinks — the same subset
      *  [AlpineRootfs]'s reader supports, since everything this ever writes is either an Alpine
      *  rootfs (which is only ever those three types) or read back by [restore] above. */
-    private class UstarWriter(private val out: OutputStream) {
+    internal class UstarWriter(private val out: OutputStream) {
         fun writeDirectory(name: String, mode: Int = 0b111101101) = writeHeader(name, '5', 0, mode, "")
 
         fun writeFile(name: String, file: File, mode: Int) {

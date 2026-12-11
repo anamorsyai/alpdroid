@@ -40,16 +40,25 @@ jobs:
       - name: Unit tests
         run: |
           chmod +x gradlew
-          # On failure, print the JUnit XML of every test that failed: the GitHub log viewer only
-          # keeps a window of lines in the DOM, and a Gradle stack trace pushes the actual assertion
-          # far above it.
-          ./gradlew :core-proxy:test :alpbrowser:testDebugUnitTest :app:testDebugUnitTest --no-daemon --stacktrace || {
+          # On failure, put the compiler/test errors in the run summary and print the failing JUnit
+          # XML: the log viewer only keeps a window of lines in the DOM, and a Gradle stack trace
+          # pushes the actual error far above it.
+          set +e
+          ./gradlew :core-proxy:test :alpbrowser:testDebugUnitTest :app:testDebugUnitTest --no-daemon --stacktrace 2>&1 | tee unit-tests.log
+          status=${PIPESTATUS[0]}
+          if [ "$status" -ne 0 ]; then
+            {
+              echo '### unit tests / compile errors'
+              echo '```'
+              grep -E '^e: |^w: .*error|error:|What went wrong|Caused by' unit-tests.log | head -40
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
             for f in app/build/test-results/testDebugUnitTest/*.xml alpbrowser/build/test-results/testDebugUnitTest/*.xml core-proxy/build/test-results/test/*.xml; do
               [ -f "$f" ] || continue
               grep -q '<failure' "$f" && { echo "--- failing test report: $f"; sed -n '1,80p' "$f"; }
             done
-            exit 1
-          }
+            exit "$status"
+          fi
 
       # Lint had never run in this repo's CI, so its first run surfaced a backlog of pre-existing
       # errors in :app (112 of them) that has nothing to do with the API 36 change. This step now

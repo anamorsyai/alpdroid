@@ -327,7 +327,7 @@ object AlpineBackup {
     /** Minimal POSIX ustar writer: directories, regular files, symlinks — the same subset
      *  [AlpineRootfs]'s reader supports, since everything this ever writes is either an Alpine
      *  rootfs (which is only ever those three types) or read back by [restore] above. */
-    private class UstarWriter(private val out: OutputStream) {
+    internal class UstarWriter(private val out: OutputStream) {
         fun writeDirectory(name: String, mode: Int = 0b111101101) = writeHeader(name, '5', 0, mode, "")
 
         fun writeFile(name: String, file: File, mode: Int) {
@@ -393,7 +393,13 @@ object AlpineBackup {
 
             var checksum = 0
             for (b in header) checksum += (b.toInt() and 0xFF)
-            writeOctal(header, 148, 8, checksum.toLong())
+            // Standard ustar checksum field: six octal digits, then NUL, then a space. This used to
+            // go through writeOctal(.., 8, ..), which pads to seven digits and puts its NUL one byte
+            // further along — so the header[154] = 0 below overwrote the last *significant* digit
+            // rather than a leading pad, and every archive carried a checksum a standard tar reader
+            // rejects (restore only reads sizes and names, so it never noticed). Caught by
+            // AlpineBackupTarTest, which verifies the field against the header bytes.
+            writeString(header, 148, 6, java.lang.Long.toOctalString(checksum.toLong()).padStart(6, '0'))
             header[154] = 0
             header[155] = ' '.code.toByte()
 

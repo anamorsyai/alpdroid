@@ -40,7 +40,16 @@ jobs:
       - name: Unit tests
         run: |
           chmod +x gradlew
-          ./gradlew :core-proxy:test :alpbrowser:testDebugUnitTest :app:testDebugUnitTest --no-daemon --stacktrace
+          # On failure, print the JUnit XML of every test that failed: the GitHub log viewer only
+          # keeps a window of lines in the DOM, and a Gradle stack trace pushes the actual assertion
+          # far above it.
+          ./gradlew :core-proxy:test :alpbrowser:testDebugUnitTest :app:testDebugUnitTest --no-daemon --stacktrace || {
+            for f in app/build/test-results/testDebugUnitTest/*.xml alpbrowser/build/test-results/testDebugUnitTest/*.xml core-proxy/build/test-results/test/*.xml; do
+              [ -f "$f" ] || continue
+              grep -q '<failure' "$f" && { echo "--- failing test report: $f"; sed -n '1,80p' "$f"; }
+            done
+            exit 1
+          }
 
       # Lint had never run in this repo's CI, so its first run surfaced a backlog of pre-existing
       # errors in :app (112 of them) that has nothing to do with the API 36 change. This step now

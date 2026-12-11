@@ -84,97 +84,96 @@ object AlpineSession {
         val prootScratch = File(context.cacheDir, "proot-scratch-$sessionId").apply { mkdirs() }
         val storageRoot = StorageAccess.sharedStorageRoot()
 
-        val argv = mutableListOf(
-            proot.absolutePath,
-            "-r", root.absolutePath,
-            "-0", // emulate uid 0 inside the guest: apk and friends expect root
-            // Reports an older kernel release to the guest than the device's real one. musl/
-            // LibreSSL's own feature detection uses uname() to decide whether to even attempt
-            // getrandom() (added expecting kernel >= 3.17) before every TLS handshake — on a
-            // device where that syscall is blocked or mistranslated under proot's ptrace-based
-            // emulation (some OEM kernels harden exactly this one beyond stock AOSP), OpenSSL/
-            // LibreSSL treats the resulting error as fatal rather than falling back to reading
-            // /dev/urandom directly, which is otherwise a completely ordinary, working file read
-            // through the /dev bind mount above. Reporting 3.10 here skips the syscall attempt
-            // entirely, going straight to the fallback that already works. This is the standard,
-            // low-risk proot-distro community workaround for exactly this failure mode: every
-            // TLS connection failing identically regardless of destination host or network.
-            "-k", "3.10",
-            "-b", "/dev",
-            "-b", "/proc",
-            "-b", "/sys",
-            "-b", "${guestTmp.absolutePath}:/tmp",
+        val argv = buildAlpineArgv(
+            prootPath = proot.absolutePath,
+            rootPath = root.absolutePath,
+            guestTmpPath = guestTmp.absolutePath,
+            sharedStorage = if (StorageAccess.isGranted(context) && storageRoot.isDirectory) storageRoot.absolutePath else null,
+            removableBinds = removableDriveBinds(context, root),
+            command = INTERACTIVE_COMMAND,
         )
-        if (StorageAccess.isGranted(context) && storageRoot.isDirectory) {
-            argv += listOf("-b", "${storageRoot.absolutePath}:/sdcard")
-        }
-        argv += removableDriveBinds(context, root)
-        // Not bare "/bin/sh": some CLI tools spawn a detached background daemon that doesn't
-        // close/redirect the terminal file descriptors it inherits when it forks (opencode's own
-        // "Starting background server..." is one example) — left running, it can keep this pty's
-        // slave side open indefinitely, which proot's own ptrace-based process tracing can make
-        // pty_bridge (see its SIGCHLD handling) legitimately wait on too. This wrapper never execs
-        // the interactive shell — so its own EXIT trap actually gets to run afterward — and
-        // SIGKILLs its entire process group the moment that shell exits, cleaning up any such
-        // leftover daemon (it shares this process group by default unless it explicitly detached)
-        // along with proot itself. Job control stays at its normal default (plain "-i"): Ctrl+Z
-        // needs it to suspend a foreground command that's misbehaving.
-        argv += listOf("-w", "/root", "/bin/sh", "-c", "trap 'kill -9 -- -\$\$ 2>/dev/null' EXIT; /bin/sh -i")
-
-        val env = mapOf(
-            "HOME" to "/root",
-            "TERM" to "xterm-256color",
-            // Alpine's minirootfs ships no locale data at all (musl keeps locale support minimal
-            // by design) — without LANG/LC_ALL set to *something* ending in "UTF-8", musl falls
-            // back to the "C"/POSIX locale, and any locale-aware program (Python's click-based
-            // CLIs refuse to start outright with "configured to use ASCII as encoding"; Node's own
-            // interactive prompts, and any CLI agent tool built on either) either breaks or
-            // mis-renders Unicode — box-drawing characters, emoji, wide CJK glyphs — even though
-            // this terminal itself already decodes and sends real UTF-8 bytes throughout. musl
-            // doesn't validate the locale name against installed locale data the way glibc does;
-            // any name ending "UTF-8" is enough to turn on its multibyte-aware code paths.
-            "LANG" to "C.UTF-8",
-            "LC_ALL" to "C.UTF-8",
-            // Advertised the same way a real 24-bit-color terminal does, so any CLI tool/agent
-            // that checks this (a great many modern ones do, in preference to just trusting
-            // TERM=xterm-256color) renders truecolor instead of falling back to a 256-color
-            // approximation — this terminal already fully implements 38;2/48;2 truecolor SGR.
-            "COLORTERM" to "truecolor",
-            "ENV" to "/etc/profile", // ash sources this for interactive shells (see writeShellProfile)
-            "PATH" to "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/root/.opencode/bin",
-            "LD_LIBRARY_PATH" to nativeLibDir.absolutePath, // proot's own libtalloc/libandroid-shmem live here
-            "PROOT_LOADER" to File(nativeLibDir, "libalpineterm_proot_loader.so").absolutePath,
-            "PROOT_TMP_DIR" to prootScratch.absolutePath,
-            "PROOT_NO_SECCOMP" to "1", // proot's seccomp fast path mis-flags some apk-tools syscalls as EPERM
-            // Alpine's official minirootfs tarball ships the combined CA bundle
-            // (/etc/ssl/certs/ca-certificates.crt, a complete, healthy ~120-certificate Mozilla
-            // bundle) but not the hash-named per-certificate symlinks a full install's
-            // update-ca-certificates normally also generates in that same directory — apk-tools'
-            // linked LibreSSL looks certificates up by that hash-named path by default, so with
-            // none present it finds zero trusted roots and rejects every certificate chain
-            // outright, identically, regardless of which host presented it. SSL_CERT_FILE is the
-            // standard OpenSSL/LibreSSL override to verify against the flat bundle file directly
-            // instead, which is intact and doesn't need the missing hash symlinks at all.
-            "SSL_CERT_FILE" to "/etc/ssl/cert.pem",
-            // Real terminal size for the initial prompt is already set via the pty's own
-            // ioctl(TIOCSWINSZ) (see PtySession/pty_bridge) — ncurses apps (vim, htop, less)
-            // query that directly and don't need these. They're only a fallback for the rare
-            // script that reads $COLUMNS/$LINES instead of asking the tty, so it isn't stuck
-            // assuming a default 80x24 the first time it runs, before any resize/SIGWINCH.
-            "COLUMNS" to cols.toString(),
-            "LINES" to rows.toString(),
-        )
-        // Optional: let proot's seccomp filter trap only the syscalls it must, instead of single-stepping
-        // every syscall of every guest process (PROOT_NO_SECCOMP, below, forces the slow way). Much less
-        // CPU for syscall-heavy programs (node/bun CLIs); off by default because it can make some apk
-        // operations fail with EPERM — see Settings -> Sessions & Background.
         val settings = SettingsStore(context)
-        var sessionEnv = if (settings.fastProotTracing) env - "PROOT_NO_SECCOMP" else env
-        // Optional: run this session on the low-power cores (pty_bridge applies the mask before exec).
-        if (settings.efficiencyCores) CpuTopology.readEfficiencyMask()?.let { sessionEnv = sessionEnv + ("ALPDROID_CPU_MASK" to it) }
+        val sessionEnv = buildAlpineEnv(
+            nativeLibDirPath = nativeLibDir.absolutePath,
+            prootScratchPath = prootScratch.absolutePath,
+            rows = rows,
+            cols = cols,
+            fastProotTracing = settings.fastProotTracing,
+            efficiencyMask = if (settings.efficiencyCores) CpuTopology.readEfficiencyMask() else null,
+        )
         return PtySession.start(bridge, context.cacheDir, rows, cols, argv, context.filesDir, sessionEnv)
             .also { it.cleanupDir = prootScratch }
     }
+
+    /**
+     * The proot command line every guest session shares — pure, and therefore unit-tested (this
+     * decides whether the guest boots at all, and it used to have no coverage). [sharedStorage] is
+     * the host directory bound at /sdcard, or null when storage access isn't granted;
+     * [removableBinds] are already-flattened "-b host:guest" pairs from [removableDriveBinds].
+     */
+    internal fun buildAlpineArgv(
+        prootPath: String,
+        rootPath: String,
+        guestTmpPath: String,
+        sharedStorage: String?,
+        removableBinds: List<String>,
+        command: String,
+    ): List<String> = buildList {
+        add(prootPath)
+        add("-r"); add(rootPath)
+        add("-0") // emulate uid 0 inside the guest: apk and friends expect root
+        // Reports an older kernel to the guest — see startAlpine for the whole story (TLS under
+        // proot on OEM kernels that block getrandom()).
+        add("-k"); add("3.10")
+        add("-b"); add("/dev")
+        add("-b"); add("/proc")
+        add("-b"); add("/sys")
+        add("-b"); add("$guestTmpPath:/tmp")
+        if (sharedStorage != null) { add("-b"); add("$sharedStorage:/sdcard") }
+        addAll(removableBinds)
+        add("-w"); add("/root")
+        add("/bin/sh"); add("-c"); add(command)
+    }
+
+    /**
+     * The environment every guest session starts with — pure, so the two settings that change it
+     * (fast proot tracing, low-power cores) are testable without a device. See startAlpine for why
+     * each of these matters (LANG/LC_ALL for musl, SSL_CERT_FILE for the flat CA bundle,
+     * PROOT_LOADER/LD_LIBRARY_PATH for proot's own libraries).
+     */
+    internal fun buildAlpineEnv(
+        nativeLibDirPath: String,
+        prootScratchPath: String,
+        rows: Int,
+        cols: Int,
+        fastProotTracing: Boolean,
+        efficiencyMask: String?,
+    ): Map<String, String> {
+        val env = mutableMapOf(
+            "HOME" to "/root",
+            "TERM" to "xterm-256color",
+            "LANG" to "C.UTF-8",
+            "LC_ALL" to "C.UTF-8",
+            "COLORTERM" to "truecolor",
+            "ENV" to "/etc/profile", // ash sources this for interactive shells (see writeShellProfile)
+            "PATH" to "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/root/.opencode/bin",
+            "LD_LIBRARY_PATH" to nativeLibDirPath, // proot's own libtalloc/libandroid-shmem live here
+            "PROOT_LOADER" to File(nativeLibDirPath, "libalpineterm_proot_loader.so").absolutePath,
+            "PROOT_TMP_DIR" to prootScratchPath,
+            "SSL_CERT_FILE" to "/etc/ssl/cert.pem",
+            "COLUMNS" to cols.toString(),
+            "LINES" to rows.toString(),
+        )
+        // proot's seccomp fast path mis-flags some apk-tools syscalls as EPERM, so it is off unless
+        // the user turned fast tracing on (Settings -> Sessions & Background).
+        if (!fastProotTracing) env["PROOT_NO_SECCOMP"] = "1"
+        if (efficiencyMask != null) env["ALPDROID_CPU_MASK"] = efficiencyMask
+        return env
+    }
+
+    /** The interactive shell wrapper: it never execs the shell, so its EXIT trap runs and reaps
+     *  any daemon a tool detached into the same process group. See startAlpine. */
+    private const val INTERACTIVE_COMMAND = "trap 'kill -9 -- -\\$\\$ 2>/dev/null' EXIT; /bin/sh -i"
 
     private fun startSystemShell(context: Context, bridge: File, rows: Int, cols: Int): PtySession {
         val env = mapOf(
@@ -203,15 +202,16 @@ object AlpineSession {
         val guestTmp = File(context.cacheDir, "guest-tmp").apply { mkdirs() }
         val prootScratch = File(context.cacheDir, "proot-scratch-plugin-${System.nanoTime()}").apply { mkdirs() }
         val storageRoot = StorageAccess.sharedStorageRoot()
-        val argv = mutableListOf(
-            proot.absolutePath, "-r", root.absolutePath, "-0", "-k", "3.10",
-            "-b", "/dev", "-b", "/proc", "-b", "/sys", "-b", "${guestTmp.absolutePath}:/tmp",
+        // Same argv as an interactive tab, only the command differs — including the EXIT-trap
+        // process-group reaper, so detached daemons a plugin/shortcut spawns can't outlive destroy().
+        val argv = buildAlpineArgv(
+            prootPath = proot.absolutePath,
+            rootPath = root.absolutePath,
+            guestTmpPath = guestTmp.absolutePath,
+            sharedStorage = if (StorageAccess.isGranted(context) && storageRoot.isDirectory) storageRoot.absolutePath else null,
+            removableBinds = removableDriveBinds(context, root),
+            command = "trap 'kill -9 -- -\$\$ 2>/dev/null' EXIT; $command",
         )
-        if (StorageAccess.isGranted(context) && storageRoot.isDirectory) argv += listOf("-b", "${storageRoot.absolutePath}:/sdcard")
-        argv += removableDriveBinds(context, root)
-        // Same EXIT-trap process-group reaper as interactive sessions: detached daemons
-        // spawned by plugin/shortcut commands must not outlive destroy().
-        argv += listOf("-w", "/root", "/bin/sh", "-c", "trap 'kill -9 -- -\$\$ 2>/dev/null' EXIT; $command")
         val env = mapOf(
             "HOME" to "/root",
             "TERM" to "dumb",

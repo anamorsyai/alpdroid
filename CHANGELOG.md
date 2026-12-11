@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.8.0 — Android 15/16 readiness
+
+- Targets Android 16 (API 36): `compileSdk`/`targetSdk` go from 34 to 36 in both apps, with AGP 8.11.0 (the release that supports API 36). Play has required API 36 for updates since August 2026, and apps below 35 stop being visible to new users on newer devices.
+- Back button keeps working on Android 15+: with predictive back on by default for apps targeting 35+, the system no longer calls `onBackPressed()`, so Back would have left the app instead of closing a sheet or stepping up a directory. The same logic now runs through the framework's `OnBackInvokedCallback` (API 33+), with the old path kept for older releases.
+- System bars: the status/navigation bar colors are guarded to API 34 and below (Android 15 ignores them and draws edge-to-edge, which this app already did), and the bar icon appearance is set explicitly so the chrome looks the same on every version.
+- The native `pty_bridge` helper is linked 16 KB page-aligned, ahead of Play's February 2027 requirement for 16 KB support.
+- CI now also runs `lint` and builds the release variant (R8/shrinking) on every pull request, instead of only inside the release workflow.
+- Fixed a lint error in AlpBrowser's userscript installer: the byte-order mark it strips is written as an escape instead of a literal BOM character in the source.
+
 ## 1.7.103 — Bottom inset
 
 - Bottom sheets (Files/Sessions/Settings) now respect the system navigation-bar inset, so the last row is fully visible and reachable instead of hiding behind the nav buttons.

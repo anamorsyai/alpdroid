@@ -96,7 +96,7 @@ class MainActivity : Activity() {
     private lateinit var settingsSheet: ScrollView
     private lateinit var bottomNavBar: LinearLayout
     private val navButtons = mutableListOf<Button>()
-    private lateinit var settingsStore: SettingsStore
+    internal lateinit var settingsStore: SettingsStore
 
     // Owned by the Application, not this Activity instance — see AlpineTermApp.tabs for why:
     // in short, so a shell surviving in the background across an Activity recreation isn't torn
@@ -579,7 +579,7 @@ class MainActivity : Activity() {
             SettingsCategory("Agent access & GitHub", "Let terminal agents control the app; sign in to GitHub", R.drawable.ic_link, ::buildAgentCategory),
             SettingsCategory("Plugins", "Custom panels: fields, buttons and scripts you or an agent add", R.drawable.ic_star, ::buildPluginsCategory),
             SettingsCategory("Devices", "SD cards, USB drives & devices, network adapters, Wi-Fi", R.drawable.ic_folder, ::buildDevicesCategory),
-            SettingsCategory("About", "Version", R.drawable.ic_info, ::buildAboutCategory),
+            SettingsCategory("About", "Version", R.drawable.ic_info, { buildAboutCategory(it) }),
         )
     }
 
@@ -2850,7 +2850,7 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun devNote(text: String): TextView = TextView(this).apply {
+    internal fun devNote(text: String): TextView = TextView(this).apply {
         this.text = text
         textSize = 12f
         setTextColor(0xFF8B93A1.toInt())
@@ -3044,77 +3044,15 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun buildAboutCategory(panel: LinearLayout) {
-        panel.addView(sectionLabel("About"))
-        panel.addView(
-            TextView(this).apply {
-                text = "AlpDroid $appVersionLabel"
-                textSize = 12f
-                setTextColor(0xFF5A6270.toInt())
-            },
-        )
-        updateStatusText = TextView(this).apply {
-            textSize = 12f
-            setTextColor(0xFF8B93A1.toInt())
-            text = lastUpdateStatus()
-        }
-        panel.addView(updateStatusText)
-        // Opening About re-checks when stale — opening Settings is exactly when a
-        // user wonders about updates, so don't make them hunt the manual button.
-        if (System.currentTimeMillis() - settingsStore.lastUpdateCheckMs > updateCheckThrottleMs) {
-            checkForAppUpdate(manual = false)
-        }
-        panel.addView(
-            pillButton().apply {
-                text = "Check for updates"
-                setOnClickListener { checkForAppUpdate(manual = true) }
-            },
-        )
 
-        // AlpBrowser — the companion app, installed/opened/updated from here with the same flow.
-        panel.addView(sectionLabel("AlpBrowser"))
-        browserStatusText = TextView(this).apply {
-            textSize = 12f
-            setTextColor(0xFF8B93A1.toInt())
-            text = browserStatusLine()
-        }
-        panel.addView(browserStatusText)
-        if (BrowserInstall.isInstalled(this)) {
-            panel.addView(
-                pillButton().apply {
-                    text = "Open AlpBrowser"
-                    setOnClickListener { openBrowserApp() }
-                },
-            )
-            panel.addView(
-                pillButton().apply {
-                    text = "Update AlpBrowser"
-                    setOnClickListener { checkForBrowserUpdate(manual = true) }
-                },
-            )
-            // Surface a waiting browser update when opening About, just like the app's own check.
-            if (System.currentTimeMillis() - settingsStore.lastBrowserCheckMs > updateCheckThrottleMs) {
-                checkForBrowserUpdate(manual = false)
-            }
-        } else {
-            panel.addView(
-                pillButton().apply {
-                    text = "Install AlpBrowser"
-                    setOnClickListener { checkForBrowserUpdate(manual = true) }
-                },
-            )
-            panel.addView(devNote("Downloads the latest signed AlpBrowser release and installs it as a separate app."))
-        }
-    }
-
-    private var updateStatusText: TextView? = null
+    internal var updateStatusText: TextView? = null
     private var updateCheckInFlight = false
     /** When the last release check (app or browser) failed — automatic checks wait 5 minutes after it. */
     @Volatile private var lastCheckFailureAtMs = 0L
     private val failureBackoffActive: Boolean
         get() = System.currentTimeMillis() - lastCheckFailureAtMs < 5L * 60 * 1000
 
-    private fun lastUpdateStatus(): String {
+    internal fun lastUpdateStatus(): String {
         val last = settingsStore.lastUpdateCheckMs
         if (last == 0L) return "Never checked for updates."
         val agoMin = (System.currentTimeMillis() - last) / 60000
@@ -3126,7 +3064,7 @@ class MainActivity : Activity() {
      * Compares this APK against the newest GitHub release with an APK asset. Silent unless
      * [manual] or an update is actually found — the daily auto-check never nags on "none".
      */
-    private fun checkForAppUpdate(manual: Boolean) {
+    internal fun checkForAppUpdate(manual: Boolean) {
         if (updateCheckInFlight) return
         updateCheckInFlight = true
         if (manual) updateStatusText?.text = "Checking…"
@@ -3168,7 +3106,7 @@ class MainActivity : Activity() {
     private val updateCheckIntervalMs = 15L * 60 * 1000
     // Short on purpose: one tiny API call, and it makes updates pop within minutes —
     // a daily throttle is what silently swallowed the very first auto-check in testing.
-    private val updateCheckThrottleMs = 15L * 60 * 1000
+    internal val updateCheckThrottleMs = 15L * 60 * 1000
     private fun maybeAutoUpdateCheck() {
         if (failureBackoffActive) return // the last check failed (offline / rate-limited): don't hammer on every resume
         // AlpBrowser rides the same cadence (its own throttle), so an installed companion app
@@ -3316,23 +3254,23 @@ class MainActivity : Activity() {
 
     // ---- AlpBrowser (companion app) install / update, mirroring the app updater ----
 
-    private var browserStatusText: TextView? = null
+    internal var browserStatusText: TextView? = null
     private var browserCheckInFlight = false
 
-    private fun browserStatusLine(): String {
+    internal fun browserStatusLine(): String {
         val v = BrowserInstall.installedVersion(this)
         return if (v == null) "Not installed — the agent-controlled browser (bug-bounty + web-dev)."
         else "Installed: AlpBrowser ${v.first}."
     }
 
-    private fun openBrowserApp() {
+    internal fun openBrowserApp() {
         val intent = BrowserInstall.launchIntent(this)
         if (intent != null) startActivity(intent)
         else android.widget.Toast.makeText(this, "Couldn't open AlpBrowser", android.widget.Toast.LENGTH_SHORT).show()
     }
 
     /** Checks GitHub for an AlpBrowser release to install (first time) or a newer one (already installed). */
-    private fun checkForBrowserUpdate(manual: Boolean) {
+    internal fun checkForBrowserUpdate(manual: Boolean) {
         if (browserCheckInFlight) return
         browserCheckInFlight = true
         if (manual) browserStatusText?.text = "Checking…"
@@ -3424,7 +3362,7 @@ class MainActivity : Activity() {
 
     /** "1.2.3 (45)" from the APK's own versionName/versionCode — read once rather than on every
      *  settings-panel rebuild (a theme or font change tears down and rebuilds the whole panel). */
-    private val appVersionLabel: String by lazy {
+    internal val appVersionLabel: String by lazy {
         runCatching {
             val info = packageManager.getPackageInfo(packageName, 0)
             val code = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) info.longVersionCode else @Suppress("DEPRECATION") info.versionCode.toLong()
@@ -3521,7 +3459,7 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun sectionLabel(text: String): TextView = TextView(this).apply {
+    internal fun sectionLabel(text: String): TextView = TextView(this).apply {
         this.text = text.uppercase()
         textSize = 11.5f
         typeface = Typeface.DEFAULT_BOLD
@@ -3534,7 +3472,7 @@ class MainActivity : Activity() {
      *  system Buttons (a gray rectangle with a drop shadow) everywhere a settings screen needs
      *  one. Every call site only ever sets `text` and `setOnClickListener` after this, so a single
      *  shared style here is safe to apply uniformly. */
-    private fun pillButton(): Button = Button(this).apply {
+    internal fun pillButton(): Button = Button(this).apply {
         isAllCaps = false
         typeface = Typeface.DEFAULT_BOLD
         textSize = 13.5f

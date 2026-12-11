@@ -1,0 +1,151 @@
+name: Create AlpDroid release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: "Release tag (e.g. v1.7.1)"
+        required: true
+        default: "v1.7.1"
+      publish_release:
+        description: "Publish a GitHub release (off = only upload the APK as a run artifact)"
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  # The unit tests and the signed build run side by side: a release takes as long as the slower of the two, not both
+  # added up. Publishing waits for both.
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+
+      - name: Install Android NDK, CMake and platform
+        run: |
+          SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKM" --licenses > /dev/null || true
+          "$SDKM" "ndk;26.3.11579264" "cmake;3.22.1" "platforms;android-36" "build-tools;35.0.0"
+
+      - name: Unit tests
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:testDebugUnitTest --stacktrace
+
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      # Fail early (publishing only) when the tag doesn't describe this commit: an APK whose versionName is older
+      # than its tag makes the in-app updater offer it forever, and a missing changelog section gives empty notes.
+      - name: Check the tag matches this commit
+        if: ${{ inputs.publish_release }}
+        env:
+          TAG: ${{ inputs.tag_name }}
+        run: |
+          VER="${TAG#v}"
+          grep -q "versionName = \"$VER\"" app/build.gradle.kts || { echo "::error::$TAG does not match versionName in app/build.gradle.kts"; exit 1; }
+          grep -q "^## $VER " CHANGELOG.md || { echo "::error::CHANGELOG.md has no '## $VER' section"; exit 1; }
+          CODE=$(sed -n 's/.*versionCode = \([0-9]*\).*/\1/p' app/build.gradle.kts | head -1)
+          [ -f "fastlane/metadata/android/en-US/changelogs/$CODE.txt" ] || { echo "::error::missing fastlane changelogs/$CODE.txt"; exit 1; }
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+
+      - name: Install Android NDK, CMake and platform
+        run: |
+          SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKM" --licenses > /dev/null || true
+          "$SDKM" "ndk;26.3.11579264" "cmake;3.22.1" "platforms;android-36" "build-tools;35.0.0"
+
+      - name: Restore release keystore from secrets
+        # The keystore never lives in git (see .gitignore + SECURITY.md): it arrives here as
+        # base64 in KEYSTORE_BASE64, with passwords/alias in ALPDROID_* secrets. One-time
+        # setup: base64 -w0 <your-release.jks>, then paste into the repo Actions secrets
+        # (Settings → Secrets and variables → Actions) along with the three passwords/alias.
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          test -n "$KEYSTORE_BASE64" || { echo "::error::KEYSTORE_BASE64 secret is not set (see workflow comments)"; exit 1; }
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+
+      - name: Build signed release APK
+        working-directory: .
+        env:
+          ALPDROID_KEYSTORE_FILE: ${{ runner.temp }}/release.jks
+          ALPDROID_STORE_PASSWORD: ${{ secrets.ALPDROID_STORE_PASSWORD }}
+          ALPDROID_KEY_ALIAS: ${{ secrets.ALPDROID_KEY_ALIAS }}
+          ALPDROID_KEY_PASSWORD: ${{ secrets.ALPDROID_KEY_PASSWORD }}
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:assembleRelease --stacktrace
+
+      - name: Stage APK
+        env:
+          TAG: ${{ inputs.tag_name }}
+        run: cp app/build/outputs/apk/release/app-release.apk "AlpDroid-${TAG}.apk"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: AlpDroid-${{ inputs.tag_name }}
+          path: AlpDroid-${{ inputs.tag_name }}.apk
+          if-no-files-found: error
+
+  publish:
+    if: ${{ inputs.publish_release }}
+    needs: [test, build]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Download the built APK
+        uses: actions/download-artifact@v4
+        with:
+          name: AlpDroid-${{ inputs.tag_name }}
+
+      - name: Build update deltas
+        # Small patches from the last few releases to this one, so installed apps download only what changed. Optional:
+        # the full APK is always published, and a failure here never blocks the release.
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag_name }}
+        run: bash scripts/release_deltas.sh app "$TAG" "AlpDroid-${TAG}.apk" 3
+
+      - name: Create release with the APK attached
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag_name }}
+        run: |
+          APK="AlpDroid-${TAG}.apk"
+          VER="${TAG#v}"
+          # Release notes = this version's section of CHANGELOG.md ("## X.Y.Z — title").
+          awk -v ver="$VER" 'index($0, "## " ver " ") == 1 { f = 1; next } /^## / { f = 0 } f' CHANGELOG.md > changes.md
+          [ -s changes.md ] || echo "See CHANGELOG.md for what changed." > changes.md
+          {
+            echo "## What's new"
+            echo
+            cat changes.md
+            echo
+            echo "## Install"
+            echo
+            echo "Download **${APK}** below and open it. It installs over an existing AlpDroid because every release is signed with the same key. First launch downloads Alpine once (internet needed)."
+            echo
+            echo "Android 7.0+ · arm64, armv7, x86_64, x86. Full docs: [User guide](https://github.com/${GITHUB_REPOSITORY}/blob/main/docs/USER_GUIDE.md) · [Changelog](https://github.com/${GITHUB_REPOSITORY}/blob/main/CHANGELOG.md)"
+          } > notes.md
+          shopt -s nullglob
+          gh release create "$TAG" "$APK" deltas/*.adp --target "$GITHUB_SHA" --title "AlpDroid $TAG" --notes-file notes.md

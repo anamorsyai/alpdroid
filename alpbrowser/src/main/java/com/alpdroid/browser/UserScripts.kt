@@ -123,7 +123,7 @@ class ExtensionStore(private val dir: File) {
     @Synchronized fun get(id: String): UserScript? = file(id)?.let { load(it) }
 
     @Synchronized fun install(text: String, sourceUrl: String? = null): InstallResult {
-        val trimmed = text.removePrefix("﻿")
+        val trimmed = text.removePrefix("\uFEFF") // escaped, not a literal BOM: lint's ByteOrderMark check rejects one mid-file
         if (trimmed.startsWith("Cr24") || trimmed.startsWith("PK")) {
             return InstallResult.Rejected("Chrome (.crx) and Firefox (.xpi) packages cannot run inside Android's WebView. Install the userscript (.user.js) version of the extension instead.")
         }

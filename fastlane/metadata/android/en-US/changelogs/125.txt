@@ -1,0 +1,1 @@
+Android 16 (API 36) target, so updates keep working and the app stays visible on new devices. Back button fixed on Android 15+, 16 KB page alignment for the native helper, and CI now lints and builds the release variant.

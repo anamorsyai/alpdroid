@@ -26,13 +26,13 @@ val fetchProot = tasks.register<Exec>("fetchProot") {
 
 android {
     namespace = "com.alpdroid.app"
-    compileSdk = 34
+    compileSdk = 36
     ndkVersion = "26.3.11579264"
 
     defaultConfig {
         applicationId = "com.alpdroid.app"
         minSdk = 24
-        targetSdk = 34
+        targetSdk = 36
         versionCode = 124
         versionName = "1.7.103"
 

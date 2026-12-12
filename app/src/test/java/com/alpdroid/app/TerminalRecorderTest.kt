@@ -11,7 +11,8 @@ import java.nio.file.Files
  * the elapsed clock, and UTF-8 characters split across two reads.
  */
 class TerminalRecorderTest {
-    private var clock = 1_000_000L
+    /** Elapsed time is measured from the moment the recording opened, so the clock starts there. */
+    private var clock = 1_700_000_000_000L
 
     private fun newFile(): File = File(Files.createTempDirectory("cast").toFile(), "t.cast")
 
@@ -33,7 +34,7 @@ class TerminalRecorderTest {
     @Test
     fun `recording writes a header then one frame per chunk`() {
         val file = newFile()
-        val rec = TerminalRecorder.open(file, 100, 30, startedAtMs = 1_700_000_000_000L) { clock }
+        val rec = TerminalRecorder.open(file, 100, 30, startedAtMs = clock) { clock }
         val first = "hello\n".toByteArray()
         rec.output(first, first.size)
         clock += 250
@@ -51,7 +52,7 @@ class TerminalRecorderTest {
     @Test
     fun `a multi-byte character split across two reads is written whole`() {
         val file = newFile()
-        val rec = TerminalRecorder.open(file, 80, 24, startedAtMs = 0L) { clock }
+        val rec = TerminalRecorder.open(file, 80, 24, startedAtMs = clock) { clock }
         val bytes = "é".toByteArray(Charsets.UTF_8) // two bytes
         rec.output(byteArrayOf(bytes[0]), 1)
         rec.output(byteArrayOf(bytes[1]), 1)

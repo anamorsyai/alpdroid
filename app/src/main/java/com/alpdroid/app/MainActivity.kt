@@ -577,7 +577,7 @@ class MainActivity : Activity() {
             SettingsCategory("Backup & Storage", "Backup/restore Alpine, shared storage, reinstall", R.drawable.ic_backup, { buildBackupCategory(it) }),
             SettingsCategory("Network & SSH", "SSH, DNS, mirrors, local web preview", R.drawable.ic_wifi, { buildNetworkCategory(it) }),
             SettingsCategory("Agent access & GitHub", "Let terminal agents control the app; sign in to GitHub", R.drawable.ic_link, { buildAgentCategory(it) }),
-            SettingsCategory("Plugins", "Custom panels: fields, buttons and scripts you or an agent add", R.drawable.ic_star, ::buildPluginsCategory),
+            SettingsCategory("Plugins", "Custom panels: fields, buttons and scripts you or an agent add", R.drawable.ic_star, { buildPluginsCategory(it) }),
             SettingsCategory("Devices", "SD cards, USB drives & devices, network adapters, Wi-Fi", R.drawable.ic_folder, ::buildDevicesCategory),
             SettingsCategory("About", "Version", R.drawable.ic_info, { buildAboutCategory(it) }),
         )
@@ -832,12 +832,12 @@ class MainActivity : Activity() {
         pluginWatchdog = null
     }
 
-    private fun buildPluginsCategory(panel: LinearLayout) { fillPlugins(panel) }
 
-    private var pluginsPanelRef: LinearLayout? = null
+
+    internal var pluginsPanelRef: LinearLayout? = null
     private var pendingPluginExport: Plugins.Plugin? = null
 
-    private fun pickPluginFile() {
+    internal fun pickPluginFile() {
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = "*/*" // ".ad" has no registered MIME type, so no narrower filter would show it
@@ -882,7 +882,7 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun exportPluginFile(p: Plugins.Plugin) {
+    internal fun exportPluginFile(p: Plugins.Plugin) {
         pendingPluginExport = p
         val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
@@ -922,38 +922,7 @@ class MainActivity : Activity() {
         return out.toByteArray()
     }
 
-    private fun fillPlugins(panel: LinearLayout) {
-        panel.removeAllViews()
-        if (!AlpineRootfs.isReady(this)) { panel.addView(devNote("Open a terminal tab once first so Alpine is set up.")); return }
-        panel.addView(sectionLabel("Plugins"))
-        panel.addView(devNote("Custom panels built from a plugin.json plus scripts, kept inside Alpine so backups include them. You review scripts before anything runs."))
-        panel.addView(guideLink("Plugins"))
-        panel.addView(guideLink("Scheduled & background scripts", "Guide: scheduled & background scripts"))
-        pluginsPanelRef = panel
-        panel.addView(pillButton().apply { text = "Rescan"; setOnClickListener { fillPlugins(panel) } })
-        panel.addView(pillButton().apply { text = "Import plugin file (.ad)"; setOnClickListener { pickPluginFile() } })
-        panel.addView(pillButton().apply {
-            text = "Create sample plugin"
-            setOnClickListener {
-                android.widget.Toast.makeText(this@MainActivity, if (Plugins.createSample(this@MainActivity)) "Sample created" else "Couldn't create sample", android.widget.Toast.LENGTH_SHORT).show()
-                fillPlugins(panel)
-            }
-        })
-        val plugins = Plugins.list(this)
-        if (plugins.isEmpty()) panel.addView(devNote("No plugins yet. Create the sample to see the format, or ask an agent to build one."))
-        plugins.forEach { p ->
-            panel.addView(devCard(p.title, chips = if (Plugins.isApproved(this, p)) listOf("approved" to 0xFF3ED0B8.toInt()) else listOf("needs review" to 0xFFE5A94B.toInt()),
-                lines = listOfNotNull(p.description.takeIf { it.isNotBlank() }?.let { "About" to it }, "Folder" to "~/.alpdroid/plugins/${p.id}", "Buttons" to (p.buttons.joinToString { it.label }.ifEmpty { "none" }))))
-            panel.addView(pillButton().apply { text = "Open ${p.title}"; setOnClickListener { showPlugin(panel, p) } })
-            panel.addView(pillButton().apply { text = "Export as .ad"; setOnClickListener { exportPluginFile(p) } })
-            panel.addView(pillButton().apply { text = "Delete"; setOnClickListener {
-                com.google.android.material.dialog.MaterialAlertDialogBuilder(this@MainActivity)
-                    .setTitle("Delete plugin \"${p.title}\"?").setMessage("Removes its folder, scripts and saved values.")
-                    .setPositiveButton("Delete") { _, _ -> Plugins.delete(this@MainActivity, p); fillPlugins(panel) }
-                    .setNegativeButton("Cancel", null).show()
-            } })
-        }
-    }
+
 
     /** Shows exactly what would run and approves exactly that: the fingerprint is taken when the text is built and
      *  checked again at the tap, and a plugin too large (or holding symbolic links) to review in full gets no Allow
@@ -974,7 +943,7 @@ class MainActivity : Activity() {
         builder.show()
     }
 
-    private fun showPlugin(panel: LinearLayout, plugin: Plugins.Plugin) {
+    internal fun showPlugin(panel: LinearLayout, plugin: Plugins.Plugin) {
         panel.removeAllViews()
         stopPluginRun()
         panel.addView(pillButton().apply { text = "← All plugins"; setOnClickListener { fillPlugins(panel) } })
@@ -1656,7 +1625,7 @@ class MainActivity : Activity() {
 
     /** One rounded card: bold title, optional status chips, aligned key/value lines, optional
      *  usage bar (0..100). Values are selectable so an IP/DNS can be copied out. */
-    private fun devCard(
+    internal fun devCard(
         title: String,
         chips: List<Pair<String, Int>> = emptyList(),
         lines: List<Pair<String, String>> = emptyList(),

@@ -55,7 +55,7 @@ import java.io.File
 import java.io.IOException
 
 class MainActivity : Activity() {
-    private lateinit var terminalView: TerminalView
+    internal lateinit var terminalView: TerminalView
     private lateinit var setupContainer: LinearLayout
     private lateinit var setupStatus: TextView
     private lateinit var setupProgress: LiquidFillView
@@ -63,9 +63,9 @@ class MainActivity : Activity() {
     private lateinit var startTerminalButton: Button
     private lateinit var retryButton: Button
     private lateinit var storageStatusText: TextView
-    private lateinit var extraKeysScroll: HorizontalScrollView
+    internal lateinit var extraKeysScroll: HorizontalScrollView
     private lateinit var tabBar: LinearLayout
-    private lateinit var extraKeysRow: LinearLayout
+    internal lateinit var extraKeysRow: LinearLayout
     private lateinit var fileBrowserPanel: FileBrowserPanel
     private lateinit var fbSessionsButton: Button
     private lateinit var fbAndroidButton: Button
@@ -101,7 +101,7 @@ class MainActivity : Activity() {
     // Owned by the Application, not this Activity instance — see AlpineTermApp.tabs for why:
     // in short, so a shell surviving in the background across an Activity recreation isn't torn
     // down just because the (unrelated) Activity object holding the UI was.
-    private val tabs get() = (application as AlpineTermApp).tabs
+    internal val tabs get() = (application as AlpineTermApp).tabs
     private var activeTabIndex: Int
         get() = (application as AlpineTermApp).activeTabIndex
         set(value) { (application as AlpineTermApp).activeTabIndex = value }
@@ -507,14 +507,14 @@ class MainActivity : Activity() {
         terminalView.pauseBlink()
     }
 
-    private fun spToPx(sp: Float): Float =
+    internal fun spToPx(sp: Float): Float =
         android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP, sp, resources.displayMetrics)
 
     // Font asset inflate/parse used to run synchronously on every cold start and every
     // theme/agent change that rebuilds settings — cached process-wide after first load.
     private var cachedTypefaceId: String? = null
     private var cachedTypeface: Typeface? = null
-    private fun typefaceFor(fontId: String): Typeface {
+    internal fun typefaceFor(fontId: String): Typeface {
         if (fontId == cachedTypefaceId) return cachedTypeface ?: Typeface.MONOSPACE
         val tf = when (fontId) {
             "jetbrains_mono" -> ResourcesCompat.getFont(this, R.font.jetbrains_mono) ?: Typeface.MONOSPACE
@@ -533,7 +533,7 @@ class MainActivity : Activity() {
      * neutral color so its controls stay legible regardless of the terminal theme) now follows
      * [TerminalColors.DEFAULT_BG], including the system status/nav bars for a true full-screen feel.
      */
-    private fun applyChromeColors() {
+    internal fun applyChromeColors() {
         val bg = TerminalColors.DEFAULT_BG
         // The theme XML's windowBackground is a static, hardcoded black (needed as *something*
         // for the instant before this code runs) that nothing ever updated to match the chosen
@@ -571,7 +571,7 @@ class MainActivity : Activity() {
     private val settingsCategories: List<SettingsCategory> by lazy {
         listOf(
             SettingsCategory("Guide", "How every feature works — read this first", R.drawable.ic_info, ::buildGuideCategory),
-            SettingsCategory("Display & Theme", "Theme, font, ligatures, extra keys row", R.drawable.ic_palette, ::buildDisplayCategory),
+            SettingsCategory("Display & Theme", "Theme, font, ligatures, extra keys row", R.drawable.ic_palette, { buildDisplayCategory(it) }),
             SettingsCategory("Sessions & Background", "Survive backgrounding, battery, bell", R.drawable.ic_sync, ::buildSessionsCategory),
             SettingsCategory("Packages & Toolchains", "Install tools, search Alpine's package index", R.drawable.ic_download, ::buildPackagesCategory),
             SettingsCategory("Backup & Storage", "Backup/restore Alpine, shared storage, reinstall", R.drawable.ic_backup, ::buildBackupCategory),
@@ -679,185 +679,7 @@ class MainActivity : Activity() {
         category.build(content)
     }
 
-    private fun buildDisplayCategory(panel: LinearLayout) {
-        panel.addView(guideLink("Display, themes & keys"))
-        panel.addView(sectionLabel("Theme"))
-        val radioGroup = RadioGroup(this).apply { orientation = RadioGroup.VERTICAL }
-        Themes.ALL.forEach { theme ->
-            radioGroup.addView(
-                RadioButton(this).apply {
-                    text = theme.label
-                    setTextColor(0xFFD4D4D4.toInt())
-                    buttonTintList = ColorStateList.valueOf(ContextCompat.getColor(this@MainActivity, R.color.accent))
-                    id = View.generateViewId()
-                    isChecked = theme.id == settingsStore.themeId
-                    setOnClickListener {
-                        settingsStore.themeId = theme.id
-                        TerminalColors.applyTheme(theme)
-                        // TerminalColors.applyTheme() only swaps the *palette* (DEFAULT_FG/BG,
-                        // ANSI16) — every cell already on screen or in scrollback had its color
-                        // resolved to a concrete RGB at write time, so without this, only text
-                        // written from this point on picked up the new theme, leaving old output
-                        // stuck in whatever theme was active when it was printed (a visibly
-                        // "mixed themes" screen). applyPalette() re-resolves every tab's cells
-                        // (not just the active one — switching tabs later must show the new
-                        // theme too) against the palette that was just swapped in.
-                        tabs.forEach { it.emulator.applyPalette() }
-                        applyChromeColors()
-                        // Every chrome view above just redrew itself as a side effect of
-                        // setBackgroundColor(), but TerminalView only repaints when something
-                        // actually calls invalidate() on it — nothing here did, so the terminal
-                        // kept showing the old theme's colors until some unrelated event (the
-                        // keyboard closing, a resize) forced it to redraw anyway.
-                        terminalView.invalidate()
-                        hideSettingsSheet()
-                    }
-                },
-            )
-        }
-        panel.addView(radioGroup)
 
-        panel.addView(sectionLabel("Font size"))
-        val sizeLabel = TextView(this).apply {
-            text = "${settingsStore.fontSizeSp.toInt()}sp"
-            setTextColor(0xFFD4D4D4.toInt())
-        }
-        panel.addView(sizeLabel)
-        panel.addView(
-            SeekBar(this).apply {
-                max = 16 // maps to 10sp..26sp
-                progress = (settingsStore.fontSizeSp.toInt() - 10).coerceIn(0, 16)
-                val accent = ContextCompat.getColor(this@MainActivity, R.color.accent)
-                progressTintList = ColorStateList.valueOf(accent)
-                thumbTintList = ColorStateList.valueOf(accent)
-                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                    override fun onProgressChanged(seekBar: SeekBar?, value: Int, fromUser: Boolean) {
-                        val sp = (10 + value).toFloat()
-                        sizeLabel.text = "${sp.toInt()}sp"
-                        if (fromUser) {
-                            settingsStore.fontSizeSp = sp
-                            terminalView.setTextSizePx(spToPx(sp))
-                        }
-                    }
-                    override fun onStartTrackingTouch(seekBar: SeekBar?) {}
-                    override fun onStopTrackingTouch(seekBar: SeekBar?) {}
-                })
-            },
-        )
-
-        panel.addView(sectionLabel("Font"))
-        val fontOptions = listOf("monospace" to "System monospace", "jetbrains_mono" to "JetBrains Mono", "fira_code" to "Fira Code")
-        val fontGroup = RadioGroup(this).apply { orientation = RadioGroup.VERTICAL }
-        fontOptions.forEach { (id, label) ->
-            fontGroup.addView(
-                RadioButton(this).apply {
-                    text = label
-                    setTextColor(0xFFD4D4D4.toInt())
-                    buttonTintList = ColorStateList.valueOf(ContextCompat.getColor(this@MainActivity, R.color.accent))
-                    this.id = View.generateViewId()
-                    isChecked = id == settingsStore.fontFamily
-                    setOnClickListener {
-                        settingsStore.fontFamily = id
-                        terminalView.setTypeface(typefaceFor(id))
-                    }
-                },
-            )
-        }
-        panel.addView(fontGroup)
-        panel.addView(
-            MaterialSwitch(this).apply {
-                text = "Ligatures (e.g. Fira Code's -> and ==)"
-                setTextColor(0xFFD4D4D4.toInt())
-                isChecked = settingsStore.ligaturesEnabled
-                setOnCheckedChangeListener { _, checked ->
-                    settingsStore.ligaturesEnabled = checked
-                    terminalView.setLigaturesEnabled(checked)
-                }
-            },
-        )
-
-        panel.addView(sectionLabel("Extra keys row"))
-        panel.addView(
-            MaterialSwitch(this).apply {
-                text = "Show ESC / TAB / CTRL / ALT / SHIFT / DEL / arrow row"
-                setTextColor(0xFFD4D4D4.toInt())
-                isChecked = settingsStore.showExtraKeys
-                setOnCheckedChangeListener { _, checked ->
-                    settingsStore.showExtraKeys = checked
-                    extraKeysScroll.visibility = if (checked) View.VISIBLE else View.GONE
-                }
-            },
-        )
-
-        panel.addView(sectionLabel("Custom shortcuts"))
-        panel.addView(
-            TextView(this).apply {
-                text = "Add your own one-tap command buttons to the key row."
-                setTextColor(0xFF8B93A1.toInt())
-                textSize = 11f
-                setPadding(0, 0, 0, dp(6))
-            },
-        )
-        val snippetListContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        panel.addView(snippetListContainer)
-        fun refreshSnippetList() {
-            snippetListContainer.removeAllViews()
-            settingsStore.customSnippets.forEachIndexed { index, (label, cmd) ->
-                val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-                row.addView(
-                    TextView(this).apply {
-                        text = "$label  ·  $cmd"
-                        setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_primary))
-                        textSize = 13f
-                        maxLines = 1
-                        ellipsize = android.text.TextUtils.TruncateAt.END
-                        layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-                    },
-                )
-                row.addView(
-                    pillButton().apply {
-                        text = "✕"
-                        setOnClickListener {
-                            val updated = settingsStore.customSnippets.toMutableList()
-                            updated.removeAt(index)
-                            settingsStore.customSnippets = updated
-                            refreshSnippetList()
-                            buildExtraKeysRow(extraKeysRow)
-                        }
-                    },
-                )
-                snippetListContainer.addView(row)
-            }
-        }
-        refreshSnippetList()
-        panel.addView(
-            pillButton().apply {
-                text = "Add shortcut"
-                setOnClickListener {
-                    val labelInput = android.widget.EditText(this@MainActivity).apply { hint = "Button label, e.g. \"status\"" }
-                    val cmdInput = android.widget.EditText(this@MainActivity).apply { hint = "Command, e.g. \"git status\"" }
-                    val form = LinearLayout(this@MainActivity).apply {
-                        orientation = LinearLayout.VERTICAL
-                        setPadding(dp(20), dp(8), dp(20), 0)
-                        addView(labelInput); addView(cmdInput)
-                    }
-                    com.google.android.material.dialog.MaterialAlertDialogBuilder(this@MainActivity)
-                        .setTitle("Add shortcut")
-                        .setView(form)
-                        .setPositiveButton("Save") { _, _ ->
-                            val label = labelInput.text.toString().trim()
-                            val cmd = cmdInput.text.toString().trim()
-                            if (label.isEmpty() || cmd.isEmpty()) return@setPositiveButton
-                            settingsStore.customSnippets = settingsStore.customSnippets + (label to "$cmd\n")
-                            refreshSnippetList()
-                            buildExtraKeysRow(extraKeysRow)
-                        }
-                        .setNegativeButton("Cancel", null)
-                        .show()
-                }
-            },
-        )
-    }
 
     private fun buildSessionsCategory(panel: LinearLayout) {
         panel.addView(guideLink("Sessions & keep-alive"))
@@ -1811,7 +1633,7 @@ class MainActivity : Activity() {
         settingsCategories.firstOrNull { it.title == "Guide" }?.let { showSettingsCategory(it) }
     }
 
-    private fun guideLink(title: String, label: String = "Read the guide: $title"): Button =
+    internal fun guideLink(title: String, label: String = "Read the guide: $title"): Button =
         pillButton().apply { text = label; setOnClickListener { openGuide(title) } }
 
     private fun buildGuideCategory(panel: LinearLayout) {
@@ -4553,7 +4375,7 @@ class MainActivity : Activity() {
         attachPressFeedback(this)
     }
 
-    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+    internal fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     /** A quick scale-down while a key is held and a springy return on release, so taps feel
      *  responsive. Observes touches only (returns false) — clicks, scrolling the key row and
@@ -4573,7 +4395,7 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun buildExtraKeysRow(row: LinearLayout) {
+    internal fun buildExtraKeysRow(row: LinearLayout) {
         row.removeAllViews()
         // Text keys are deliberately narrow (8dp side padding, 36dp min width): on a 360dp
         // screen the primary cluster — keyboard, search, ESC, TAB, CTRL, ALT, SHIFT, DEL —
@@ -4819,7 +4641,7 @@ class MainActivity : Activity() {
         updateBottomNavSelection(3)
     }
 
-    private fun hideSettingsSheet() {
+    internal fun hideSettingsSheet() {
         settingsSheetBehavior.state = BottomSheetBehavior.STATE_HIDDEN
     }
 

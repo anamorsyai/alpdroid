@@ -1,4 +1,25 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">AlpDroid</string>
+    <string name="settings_title">Settings</string>
+    <string name="settings_cat_guide_title">Guide</string>
+    <string name="settings_cat_guide_subtitle">How every feature works — read this first</string>
+    <string name="settings_cat_display_title">Display &amp; Theme</string>
+    <string name="settings_cat_display_subtitle">Theme, font, ligatures, extra keys row</string>
+    <string name="settings_cat_sessions_title">Sessions &amp; Background</string>
+    <string name="settings_cat_sessions_subtitle">Survive backgrounding, battery, bell</string>
+    <string name="settings_cat_packages_title">Packages &amp; Toolchains</string>
+    <string name="settings_cat_packages_subtitle">Install tools, search Alpine\'s package index</string>
+    <string name="settings_cat_backup_title">Backup &amp; Storage</string>
+    <string name="settings_cat_backup_subtitle">Backup/restore Alpine, shared storage, reinstall</string>
+    <string name="settings_cat_network_title">Network &amp; SSH</string>
+    <string name="settings_cat_network_subtitle">SSH, DNS, mirrors, local web preview</string>
+    <string name="settings_cat_agent_title">Agent access &amp; GitHub</string>
+    <string name="settings_cat_agent_subtitle">Let terminal agents control the app; sign in to GitHub</string>
+    <string name="settings_cat_plugins_title">Plugins</string>
+    <string name="settings_cat_plugins_subtitle">Custom panels: fields, buttons and scripts you or an agent add</string>
+    <string name="settings_cat_devices_title">Devices</string>
+    <string name="settings_cat_devices_subtitle">SD cards, USB drives &amp; devices, network adapters, Wi-Fi</string>
+    <string name="settings_cat_about_title">About</string>
+    <string name="settings_cat_about_subtitle">Version</string>
 </resources>

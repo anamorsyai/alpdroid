@@ -18,13 +18,14 @@ import java.util.concurrent.TimeUnit
  *
  * Never reachable without the control token: either `Authorization: Bearer <token>`, or the token as the first path
  * segment (`/<token>/json/version`, `/<token>/devtools/page/<id>`), which is stripped before the request is relayed.
+ * "Open local access" deliberately does not apply to this port: that setting cannot tell the user's own programs from
+ * any other app on the phone, and everything here is the user's live, logged-in browser.
  * The latter exists because CDP clients connect to a URL and cannot always add headers; the `/json` answers are
  * rewritten so the WebSocket URLs they list carry the token too.
  */
 class CdpForwarder(
     private val token: String,
     private val connectUpstream: () -> Link,
-    private val openAccess: () -> Boolean = { false },
 ) {
     /** An open connection to DevTools and how to close it. */
     class Link(val input: InputStream, val output: OutputStream, val close: () -> Unit = {})
@@ -107,11 +108,13 @@ class CdpForwarder(
         val bearer = h("Authorization")?.removePrefix("Bearer ")?.trim()
         val prefix = "/$token"
         val firstSegment = path.removePrefix("/").substringBefore('/').substringBefore('?')
-        var tokened = true
+        // The token, always. "Open local access" does not apply here: it cannot tell a program the user
+        // runs from any other app on the phone (see LocalAccess), and everything reachable through this
+        // port is the user's live, logged-in browser. It used to skip the token when that setting was
+        // on, which handed any installed app the whole DevTools surface.
         val authed = when {
             bearer != null && tokenOk(bearer) -> true
             tokenOk(firstSegment) -> { path = path.removePrefix(prefix).ifEmpty { "/" }; true }
-            openAccess() && LocalAccess.allowed(headers.associate { it.first.lowercase() to it.second }) -> { tokened = false; true }
             else -> false
         }
         if (!authed) return reply(cout, 401, "unauthorized: use the URL printed by `browserctl cdp`")
@@ -140,7 +143,7 @@ class CdpForwarder(
             }
             // A plain request: read the whole answer, then (for the /json listings) put the token into the WebSocket URLs.
             val raw = readResponse(uin, link)
-            cout.write(if (path.startsWith("/json") && tokened) rewrite(raw) else raw)
+            cout.write(if (path.startsWith("/json")) rewrite(raw) else raw)
             cout.flush()
         } finally { runCatching { link.close() } }
     }

@@ -374,9 +374,15 @@ object AlpineRootfs {
     // --- Minimal ustar extractor: directories, regular files, symlinks. Anything else in the
     // archive fails the whole extraction rather than silently producing a half-built rootfs. ---
 
-    private fun extractUstar(input: InputStream, root: File) {
+    internal fun extractUstar(input: InputStream, root: File) {
         val rootPath = root.canonicalPath
         val header = ByteArray(512)
+        // A path or link target too long for ustar's fixed fields arrives either as a prefix+name split (plain
+        // ustar, which this reader used to ignore entirely, writing the entry at the bare name field — a file
+        // silently placed in the wrong directory) or in the data of an extended header just before the real entry
+        // (POSIX pax 'x', GNU 'L'/'K', which used to abort the install with "unsupported tar entry type").
+        var pendingPath: String? = null
+        var pendingLink: String? = null
         val copyBuf = ByteArray(32 * 1024) // reused across every file entry rather than per-file
         // Bomb caps: the tarball comes over the network and its size fields are untrusted —
         // a malicious mirror response otherwise streams gigabytes to disk before the
@@ -386,14 +392,42 @@ object AlpineRootfs {
         while (true) {
             readFully(input, header)
             if (header.all { it == 0.toByte() }) break
-            val name = header.readString(0, 100).trimEnd('\u0000').removePrefix("./").trimStart('/')
+            val headerName = header.readString(0, 100).trimEnd('\u0000').removePrefix("./").trimStart('/')
+            val prefix = header.readString(345, 155).trimEnd('\u0000').removePrefix("./").trimStart('/')
             val mode = header.readString(100, 8).trimEnd('\u0000', ' ').toIntOrNull(8) ?: 0
             val type = header[156].toInt().toChar()
-            val linkName = header.readString(157, 100).trimEnd('\u0000')
+            val headerLink = header.readString(157, 100).trimEnd('\u0000')
             val size = header.readString(124, 12).trimEnd('\u0000', ' ').toLongOrNull(8) ?: 0L
             if (++entries > MAX_TAR_ENTRIES) throw IllegalStateException("archive has more than $MAX_TAR_ENTRIES entries")
             totalBytes += size
             if (totalBytes > MAX_TAR_BYTES) throw IllegalStateException("archive extracts more than ${MAX_TAR_BYTES / (1024 * 1024)} MB")
+
+            if (type == 'x' || type == 'g' || type == 'L' || type == 'K') {
+                // The entry's real name/target is in this entry's data. Consume it (never unbounded) and remember it
+                // for the entry that follows, so a long path is neither dropped nor written under a truncated name.
+                if (size < 0 || size > MAX_EXTENDED_HEADER_BYTES) throw IllegalStateException("unreasonable tar extended header")
+                val data = ByteArray(size.toInt())
+                readFully(input, data)
+                skipPadding(input, size)
+                when (type) {
+                    'x' -> AlpineBackup.parsePaxRecords(data).forEach { (key, value) ->
+                        when (key) {
+                            "path" -> pendingPath = value
+                            "linkpath" -> pendingLink = value
+                        }
+                    }
+                    'L' -> pendingPath = String(data, Charsets.UTF_8).trimEnd('\u0000')
+                    'K' -> pendingLink = String(data, Charsets.UTF_8).trimEnd('\u0000')
+                }
+                continue
+            }
+            // The real name: the extended header when there was one, otherwise prefix + name (ustar's way of holding
+            // a path longer than 100 bytes), otherwise the name field on its own.
+            val name = (pendingPath ?: if (prefix.isEmpty()) headerName else "$prefix/$headerName")
+                .removePrefix("./").trimStart('/')
+            val linkName = pendingLink ?: headerLink
+            pendingPath = null
+            pendingLink = null
 
             if (name.isEmpty() || name == ".") {
                 // Skip data bytes too: padding-only skip mis-frames every later entry.
@@ -480,6 +514,9 @@ object AlpineRootfs {
             remaining -= n
         }
     }
+
+    /** A pax/GNU extended header holds one path or link target; anything near this is not one. */
+    private const val MAX_EXTENDED_HEADER_BYTES = 1L * 1024 * 1024
 
     /** Tar-bomb caps for [extractUstar] — a minirootfs is ~50MB; 2GB/500k is headroom. */
     private const val MAX_TAR_ENTRIES = 500_000

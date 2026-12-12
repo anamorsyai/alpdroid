@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.8.1 — Settings split, Arabic, snapshots, session recording
+
+- Settings is no longer one 5,000-line activity: each category builds its own screen from its own file, so a change to one screen can't break another. `MainActivity` is down to about 4,100 lines. No behaviour change.
+- The settings list text now comes from string resources, with an Arabic translation, so a phone set to Arabic shows the settings front door in Arabic. (The app-wide RTL layout flip is still to come; labels render right-to-left inside each row already.)
+- Snapshots: Backup & Storage can take a point-in-time copy of Alpine and restore it, which is the cheap way back from an `apk upgrade` that goes wrong. The newest five are kept, restoring replaces the Alpine filesystem and leaves `/sdcard` alone, and a damaged snapshot never touches the live install.
+- Session recording: Settings -> Sessions & Background can record the active terminal session to an asciicast v2 `.cast` file, replayable with `asciinema play`. Files land in the app's `AlpDroidRecordings` folder, visible over USB.
+
 ## 1.8.0 — Android 15/16 readiness
 
 - Targets Android 16 (API 36): `compileSdk`/`targetSdk` go from 34 to 36 in both apps, with AGP 8.11.0 (the release that supports API 36). Play has required API 36 for updates since August 2026, and apps below 35 stop being visible to new users on newer devices.

@@ -50,6 +50,8 @@ internal fun MainActivity.fillDevices(panel: LinearLayout, rescan: Boolean = fal
 }
 
 internal fun MainActivity.renderDevices(panel: LinearLayout, data: DevicesData) {
+    // The Activity, captured so the lambdas below can reach it.
+    val activity = this
     panel.removeAllViews()
     val ok = 0xFF3ED0B8.toInt()
     val warn = 0xFFE5A94B.toInt()
@@ -140,7 +142,7 @@ internal fun MainActivity.renderDevices(panel: LinearLayout, data: DevicesData) 
                 lines = u.details,
             ),
         )
-        if (!u.hasPermission) panel.addView(pillButton().apply { text = "Grant access to ${u.id}"; setOnClickListener { DeviceInfo.requestUsbPermission(this@MainActivity, u.device) } })
+        if (!u.hasPermission) panel.addView(pillButton().apply { text = "Grant access to ${u.id}"; setOnClickListener { DeviceInfo.requestUsbPermission(activity, u.device) } })
     }
     if (usb.isNotEmpty()) panel.addView(devNote("Lists devices and requests Android's per-device access. Formatting and flashing aren't supported yet."))
 
@@ -149,7 +151,7 @@ internal fun MainActivity.renderDevices(panel: LinearLayout, data: DevicesData) 
         panel.addView(devNote("Android requires the location permission to list Wi-Fi networks."))
         panel.addView(pillButton().apply {
             text = "Allow & scan"
-            setOnClickListener { ActivityCompat.requestPermissions(this@MainActivity, arrayOf(android.Manifest.permission.ACCESS_FINE_LOCATION), LOCATION_PERMISSION_REQUEST_CODE) }
+            setOnClickListener { ActivityCompat.requestPermissions(activity, arrayOf(android.Manifest.permission.ACCESS_FINE_LOCATION), MainActivity.LOCATION_PERMISSION_REQUEST_CODE) }
         })
     } else {
         val wifi = data.wifi

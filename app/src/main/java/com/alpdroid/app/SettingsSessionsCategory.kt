@@ -74,7 +74,7 @@ internal fun MainActivity.buildSessionsCategory(panel: LinearLayout) {
                     val cmd = "adb shell \"settings put global settings_enable_monitor_phantom_procs false\"\n" +
                         "adb shell device_config set_sync_disabled_for_tests persistent\n" +
                         "adb shell device_config put activity_manager max_phantom_processes 2147483647"
-                    (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("adb fix", cmd))
+                    (getSystemService(android.content.Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("adb fix", cmd))
                     android.widget.Toast.makeText(activity, "Copied — run these three commands from a computer connected with adb", android.widget.Toast.LENGTH_LONG).show()
                 }
             },

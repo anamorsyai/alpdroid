@@ -21,6 +21,9 @@ import com.google.android.material.materialswitch.MaterialSwitch
  * this needs are `internal` for that reason.
  */
 internal fun MainActivity.buildDisplayCategory(panel: LinearLayout) {
+    // The Activity, captured so the lambdas below can still reach it (inside `apply { }` `this` is
+    // the widget, and an extension function has no `this@MainActivity` label).
+    val activity = this
         panel.addView(guideLink("Display, themes & keys"))
         panel.addView(sectionLabel("Theme"))
         val radioGroup = RadioGroup(this).apply { orientation = RadioGroup.VERTICAL }
@@ -29,7 +32,7 @@ internal fun MainActivity.buildDisplayCategory(panel: LinearLayout) {
                 RadioButton(this).apply {
                     text = theme.label
                     setTextColor(0xFFD4D4D4.toInt())
-                    buttonTintList = ColorStateList.valueOf(ContextCompat.getColor(this@MainActivity, R.color.accent))
+                    buttonTintList = ColorStateList.valueOf(ContextCompat.getColor(activity, R.color.accent))
                     id = View.generateViewId()
                     isChecked = theme.id == settingsStore.themeId
                     setOnClickListener {
@@ -68,7 +71,7 @@ internal fun MainActivity.buildDisplayCategory(panel: LinearLayout) {
             SeekBar(this).apply {
                 max = 16 // maps to 10sp..26sp
                 progress = (settingsStore.fontSizeSp.toInt() - 10).coerceIn(0, 16)
-                val accent = ContextCompat.getColor(this@MainActivity, R.color.accent)
+                val accent = ContextCompat.getColor(activity, R.color.accent)
                 progressTintList = ColorStateList.valueOf(accent)
                 thumbTintList = ColorStateList.valueOf(accent)
                 setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
@@ -94,7 +97,7 @@ internal fun MainActivity.buildDisplayCategory(panel: LinearLayout) {
                 RadioButton(this).apply {
                     text = label
                     setTextColor(0xFFD4D4D4.toInt())
-                    buttonTintList = ColorStateList.valueOf(ContextCompat.getColor(this@MainActivity, R.color.accent))
+                    buttonTintList = ColorStateList.valueOf(ContextCompat.getColor(activity, R.color.accent))
                     this.id = View.generateViewId()
                     isChecked = id == settingsStore.fontFamily
                     setOnClickListener {
@@ -148,7 +151,7 @@ internal fun MainActivity.buildDisplayCategory(panel: LinearLayout) {
                 row.addView(
                     TextView(this).apply {
                         text = "$label  ·  $cmd"
-                        setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_primary))
+                        setTextColor(ContextCompat.getColor(activity, R.color.text_primary))
                         textSize = 13f
                         maxLines = 1
                         ellipsize = android.text.TextUtils.TruncateAt.END
@@ -175,14 +178,14 @@ internal fun MainActivity.buildDisplayCategory(panel: LinearLayout) {
             pillButton().apply {
                 text = "Add shortcut"
                 setOnClickListener {
-                    val labelInput = android.widget.EditText(this@MainActivity).apply { hint = "Button label, e.g. \"status\"" }
-                    val cmdInput = android.widget.EditText(this@MainActivity).apply { hint = "Command, e.g. \"git status\"" }
-                    val form = LinearLayout(this@MainActivity).apply {
+                    val labelInput = android.widget.EditText(activity).apply { hint = "Button label, e.g. \"status\"" }
+                    val cmdInput = android.widget.EditText(activity).apply { hint = "Command, e.g. \"git status\"" }
+                    val form = LinearLayout(activity).apply {
                         orientation = LinearLayout.VERTICAL
                         setPadding(dp(20), dp(8), dp(20), 0)
                         addView(labelInput); addView(cmdInput)
                     }
-                    com.google.android.material.dialog.MaterialAlertDialogBuilder(this@MainActivity)
+                    com.google.android.material.dialog.MaterialAlertDialogBuilder(activity)
                         .setTitle("Add shortcut")
                         .setView(form)
                         .setPositiveButton("Save") { _, _ ->

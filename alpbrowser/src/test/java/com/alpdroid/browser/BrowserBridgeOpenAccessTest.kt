@@ -82,7 +82,7 @@ class BrowserBridgeOpenAccessTest {
     @Test fun theRealTokenStillWorksForThoseEndpoints() {
         assertEquals(200, call("/v1/history", token = TOKEN))
         assertEquals(200, call("/v1/har", token = TOKEN))
-        assertEquals(200, call("/v1/cookies", token = TOKEN))
+        assertEquals(200, call("/v1/mode", token = TOKEN))
     }
 
     private companion object {

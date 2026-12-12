@@ -9,7 +9,7 @@
     <string name="settings_cat_sessions_title">Sessions &amp; Background</string>
     <string name="settings_cat_sessions_subtitle">Survive backgrounding, battery, bell</string>
     <string name="settings_cat_packages_title">Packages &amp; Toolchains</string>
-    <string name="settings_cat_packages_subtitle">Install tools, search Alpine\\'s package index</string>
+    <string name="settings_cat_packages_subtitle">Install tools, search Alpine\'s package index</string>
     <string name="settings_cat_backup_title">Backup &amp; Storage</string>
     <string name="settings_cat_backup_subtitle">Backup/restore Alpine, shared storage, reinstall</string>
     <string name="settings_cat_network_title">Network &amp; SSH</string>

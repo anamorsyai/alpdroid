@@ -575,7 +575,7 @@ class MainActivity : Activity() {
             SettingsCategory("Sessions & Background", "Survive backgrounding, battery, bell", R.drawable.ic_sync, { buildSessionsCategory(it) }),
             SettingsCategory("Packages & Toolchains", "Install tools, search Alpine's package index", R.drawable.ic_download, { buildPackagesCategory(it) }),
             SettingsCategory("Backup & Storage", "Backup/restore Alpine, shared storage, reinstall", R.drawable.ic_backup, { buildBackupCategory(it) }),
-            SettingsCategory("Network & SSH", "SSH, DNS, mirrors, local web preview", R.drawable.ic_wifi, ::buildNetworkCategory),
+            SettingsCategory("Network & SSH", "SSH, DNS, mirrors, local web preview", R.drawable.ic_wifi, { buildNetworkCategory(it) }),
             SettingsCategory("Agent access & GitHub", "Let terminal agents control the app; sign in to GitHub", R.drawable.ic_link, ::buildAgentCategory),
             SettingsCategory("Plugins", "Custom panels: fields, buttons and scripts you or an agent add", R.drawable.ic_star, ::buildPluginsCategory),
             SettingsCategory("Devices", "SD cards, USB drives & devices, network adapters, Wi-Fi", R.drawable.ic_folder, ::buildDevicesCategory),
@@ -693,9 +693,9 @@ class MainActivity : Activity() {
 
 
     /** The "Running in the background" list currently on screen (Network & SSH), redrawn when a service starts or ends. */
-    private var servicesBox: LinearLayout? = null
+    internal var servicesBox: LinearLayout? = null
 
-    private fun renderServices(box: LinearLayout) {
+    internal fun renderServices(box: LinearLayout) {
         if (isFinishing || isDestroyed) return
         box.removeAllViews()
         val running = services.list()
@@ -761,234 +761,7 @@ class MainActivity : Activity() {
             .show()
     }
 
-    private fun buildNetworkCategory(panel: LinearLayout) {
-        panel.addView(sectionLabel("Running in the background"))
-        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        panel.addView(box)
-        servicesBox = box
-        renderServices(box)
-        panel.addView(sectionLabel("Network"))
-        panel.addView(guideLink("Network, SSH & opencode web"))
-        panel.addView(
-            TextView(this).apply {
-                val ips = NetworkInfo.localIpv4Addresses()
-                text = if (ips.isEmpty()) "No local network address found." else "Reachable on your network at: ${ips.joinToString(", ")}"
-                setTextColor(0xFFD4D4D4.toInt())
-                textSize = 13f
-            },
-        )
-        val ocRunning = opencodeRunning()
-        panel.addView(
-            pillButton().apply {
-                text = if (ocRunning) "opencode web is running — open in browser" else "Start opencode web server (:${OpencodeWeb.PORT})"
-                setOnClickListener { if (ocRunning) openOpencodeInBrowser() else confirmOpencodeWeb() }
-            },
-        )
-        panel.addView(
-            MaterialSwitch(this).apply {
-                text = "Allow other devices on the Wi-Fi to use it"
-                setTextColor(0xFFD4D4D4.toInt())
-                isChecked = settingsStore.opencodeWebLan
-                setOnCheckedChangeListener { _, checked ->
-                    settingsStore.opencodeWebLan = checked
-                    if (opencodeRunning()) android.widget.Toast.makeText(this@MainActivity, "Applies the next time the server starts", android.widget.Toast.LENGTH_SHORT).show()
-                }
-            },
-        )
-        panel.addView(
-            MaterialSwitch(this).apply {
-                text = "No login on this phone (other apps on this phone can use it too)"
-                setTextColor(0xFFD4D4D4.toInt())
-                isChecked = settingsStore.opencodeWebNoLogin
-                setOnCheckedChangeListener { _, checked ->
-                    settingsStore.opencodeWebNoLogin = checked
-                    if (opencodeRunning()) android.widget.Toast.makeText(this@MainActivity, "Applies the next time the server starts", android.widget.Toast.LENGTH_SHORT).show()
-                }
-            },
-        )
-        panel.addView(
-            MaterialSwitch(this).apply {
-                text = "Start opencode web when AlpDroid opens"
-                setTextColor(0xFFD4D4D4.toInt())
-                isChecked = settingsStore.opencodeWebAutoStart
-                setOnCheckedChangeListener { _, checked -> settingsStore.opencodeWebAutoStart = checked }
-            },
-        )
-        panel.addView(
-            pillButton().apply {
-                text = "Start SSH server (port $SSH_SERVER_PORT)"
-                setOnClickListener { confirmSshServer() }
-            },
-        )
-        panel.addView(
-            pillButton().apply {
-                text = "Add SSH public key"
-                setOnClickListener { promptAddSshPublicKey() }
-            },
-        )
-        panel.addView(
-            pillButton().apply {
-                text = "Copy SSH setup command"
-                setOnClickListener {
-                    val cmd = "${apkAddRetry("openssh")}; ssh-keygen -A; passwd root; /usr/sbin/sshd -D"
-                    val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
-                    cm.setPrimaryClip(ClipData.newPlainText("ssh setup", cmd))
-                    android.widget.Toast.makeText(this@MainActivity, "Paste it into the terminal to enable SSH", android.widget.Toast.LENGTH_LONG).show()
-                }
-            },
-        )
-        // resolv.conf inside the shared rootfs is only (re)written when a session starts, so a
-        // network switch (wifi <-> mobile data) or a carrier DNS server that's stopped
-        // responding — "DNS: transient error"/"I/O error" from apk mid-session — stays broken
-        // until the user thinks to open a new tab. This re-writes it immediately, live, without
-        // needing to restart anything.
-        panel.addView(
-            pillButton().apply {
-                text = "Refresh network / DNS"
-                setOnClickListener {
-                    val app = application as AlpineTermApp
-                    app.backgroundExecutor.execute {
-                        runCatching { AlpineSession.refreshNetwork(this@MainActivity) }
-                        mainHandler.post {
-                            android.widget.Toast.makeText(this@MainActivity, "Network settings refreshed", android.widget.Toast.LENGTH_SHORT).show()
-                        }
-                    }
-                }
-            },
-        )
-        // A fresh install picks up the fallback mirror list automatically (AlpineRootfs runs
-        // this once right after extraction) — this button is for an installation that predates
-        // the feature, so a repeatedly blocked/failing dl-cdn.alpinelinux.org (a "Permission
-        // denied"/"DNS: transient error" from apk that a plain wget to the same host doesn't
-        // hit) has somewhere else to actually resolve packages from without re-downloading Alpine.
-        panel.addView(
-            pillButton().apply {
-                text = "Add fallback apk mirrors"
-                setOnClickListener {
-                    val app = application as AlpineTermApp
-                    app.backgroundExecutor.execute {
-                        val added = runCatching { AlpineRootfs.addFallbackMirrors(this@MainActivity) }.getOrDefault(false)
-                        mainHandler.post {
-                            android.widget.Toast.makeText(
-                                this@MainActivity,
-                                if (added) "Fallback mirrors added — try apk update again" else "Already up to date (or Alpine isn't set up yet)",
-                                android.widget.Toast.LENGTH_LONG,
-                            ).show()
-                        }
-                    }
-                }
-            },
-        )
-        panel.addView(sectionLabel("SSH quick-connect"))
-        val sshListContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        panel.addView(sshListContainer)
-        fun refreshSshList() {
-            sshListContainer.removeAllViews()
-            SshProfiles.list(this).forEach { profile ->
-                val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-                row.addView(
-                    TextView(this).apply {
-                        val target = if (profile.user.isNotBlank()) "${profile.user}@${profile.host}" else profile.host
-                        text = "${profile.name} ($target)"
-                        setTextColor(0xFFD4D4D4.toInt())
-                        textSize = 13f
-                        layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-                    },
-                )
-                row.addView(
-                    pillButton().apply {
-                        text = "Connect"
-                        setOnClickListener {
-                            hideSettingsSheet()
-                            tabs.getOrNull(activeTabIndex)?.lastSshCommand = profile.connectCommand()
-                            runShortcutCommand(profile.connectCommand())
-                        }
-                    },
-                )
-                row.addView(
-                    pillButton().apply {
-                        text = "✕"
-                        setOnClickListener { SshProfiles.remove(this@MainActivity, profile); refreshSshList() }
-                    },
-                )
-                sshListContainer.addView(row)
-            }
-        }
-        refreshSshList()
-        panel.addView(
-            pillButton().apply {
-                text = "Add SSH profile"
-                setOnClickListener {
-                    val nameInput = android.widget.EditText(this@MainActivity).apply { hint = "Name (e.g. \"home server\")" }
-                    val hostInput = android.widget.EditText(this@MainActivity).apply { hint = "Host or IP" }
-                    val portInput = android.widget.EditText(this@MainActivity).apply { hint = "Port (default 22)"; inputType = android.text.InputType.TYPE_CLASS_NUMBER }
-                    val userInput = android.widget.EditText(this@MainActivity).apply { hint = "Username" }
-                    val form = LinearLayout(this@MainActivity).apply {
-                        orientation = LinearLayout.VERTICAL
-                        setPadding(dp(20), dp(8), dp(20), 0)
-                        addView(nameInput); addView(hostInput); addView(portInput); addView(userInput)
-                    }
-                    com.google.android.material.dialog.MaterialAlertDialogBuilder(this@MainActivity)
-                        .setTitle("Add SSH profile")
-                        .setView(form)
-                        .setPositiveButton("Save") { _, _ ->
-                            val host = hostInput.text.toString().trim()
-                            if (host.isEmpty()) return@setPositiveButton
-                            val name = nameInput.text.toString().trim().ifEmpty { host }
-                            SshProfiles.add(this@MainActivity, SshProfile(name, host, portInput.text.toString().trim(), userInput.text.toString().trim()))
-                            refreshSshList()
-                        }
-                        .setNegativeButton("Cancel", null)
-                        .show()
-                }
-            },
-        )
 
-        panel.addView(sectionLabel("Local web preview"))
-        panel.addView(
-            TextView(this).apply {
-                text = "Dev servers in a tab are reachable at 127.0.0.1 — no forwarding needed."
-                setTextColor(0xFF8B93A1.toInt())
-                textSize = 12f
-                setPadding(0, 0, 0, dp(6))
-            },
-        )
-        val portInput = android.widget.EditText(this).apply { hint = "Port"; inputType = android.text.InputType.TYPE_CLASS_NUMBER }
-        panel.addView(portInput)
-        panel.addView(
-            pillButton().apply {
-                text = "Open in browser"
-                setOnClickListener {
-                    val port = portInput.text.toString().toIntOrNull()
-                    if (port == null) {
-                        android.widget.Toast.makeText(this@MainActivity, "Enter a port number", android.widget.Toast.LENGTH_SHORT).show()
-                    } else {
-                        openLocalPort(port)
-                    }
-                }
-            },
-        )
-        val presetRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        listOf(3000, 5173, 8080, 5000).forEach { port ->
-            presetRow.addView(
-                pillButton().apply {
-                    text = "$port"
-                    // Plain Button doesn't force single-line by default — four of these packed
-                    // into a 280dp settings drawer left the last one's measured width too tight
-                    // for its own text, wrapping "5000" onto two lines instead of just staying
-                    // one line and letting the row scroll horizontally past the drawer's edge.
-                    setSingleLine(true)
-                    setOnClickListener { openLocalPort(port) }
-                },
-            )
-        }
-        panel.addView(
-            android.widget.HorizontalScrollView(this).apply {
-                isHorizontalScrollBarEnabled = false
-                addView(presetRow)
-            },
-        )
-    }
 
     // --- Guide -------------------------------------------------------------------------------
 
@@ -1670,14 +1443,14 @@ class MainActivity : Activity() {
     /** What this Activity registered with [BackgroundServices.onChanged]; removed again in onDestroy. */
     private var servicesListener: (() -> Unit)? = null
 
-    private fun opencodeRunning(): Boolean = services.isRunning(OpencodeWeb.SERVICE_ID)
+    internal fun opencodeRunning(): Boolean = services.isRunning(OpencodeWeb.SERVICE_ID)
 
     /**
      * One-click opencode web server (see [OpencodeWeb]): a background service (no tab) running a small restart loop
      * around `opencode serve`. The login is the stored password, so it is the same after every start; "Allow other
      * devices" in Settings decides 127.0.0.1 or 0.0.0.0, and "No login on this phone" signs the phone's browser in.
      */
-    private fun confirmOpencodeWeb() {
+    internal fun confirmOpencodeWeb() {
         if (opencodeRunning()) { openOpencodeInBrowser(); return }
         val lan = settingsStore.opencodeWebLan
         val ips = NetworkInfo.localIpv4Addresses()
@@ -1724,7 +1497,7 @@ class MainActivity : Activity() {
     }
 
     /** Opens the web page in the phone's browser: plain when the login-free proxy is up, otherwise already signed in. */
-    private fun openOpencodeInBrowser() {
+    internal fun openOpencodeInBrowser() {
         hideSettingsSheet()
         val url = if (OpencodeWeb.proxy != null) "http://127.0.0.1:${OpencodeWeb.PORT}/"
         else OpencodeWeb.loginUrl("127.0.0.1", OpencodeWeb.PORT, settingsStore.opencodeWebPassword)
@@ -1752,7 +1525,7 @@ class MainActivity : Activity() {
      * rootfs is just a directory — so it works whether or not sshd is running). Only a single,
      * well-formed public-key line is accepted; an existing identical line is not duplicated.
      */
-    private fun promptAddSshPublicKey() {
+    internal fun promptAddSshPublicKey() {
         val input = android.widget.EditText(this).apply {
             hint = "ssh-ed25519 AAAA… you@laptop"
             setSingleLine(false)
@@ -1797,7 +1570,7 @@ class MainActivity : Activity() {
      *  trusting apk's exit status with `&&`, which used to skip the whole rest of the command. */
     internal fun apkAddRetry(pkgs: String) = "apk add --no-cache $pkgs || apk add --no-cache $pkgs"
 
-    private fun confirmSshServer() {
+    internal fun confirmSshServer() {
         val ips = NetworkInfo.localIpv4Addresses()
         val cmds = if (ips.isEmpty()) "(no network address found)" else ips.joinToString("\n") { "ssh -p $SSH_SERVER_PORT root@$it" }
         fun start() {
@@ -3439,7 +3212,7 @@ class MainActivity : Activity() {
     /** Alpine runs under `proot`, which doesn't isolate the network namespace — a dev server
      *  bound inside a session is already reachable at Android's own 127.0.0.1, no forwarding
      *  needed. This just saves typing the URL by hand. */
-    private fun openLocalPort(port: Int) {
+    internal fun openLocalPort(port: Int) {
         hideSettingsSheet()
         runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("http://127.0.0.1:$port"))) }
             .onFailure { android.widget.Toast.makeText(this, "No browser available", android.widget.Toast.LENGTH_SHORT).show() }
@@ -3467,7 +3240,7 @@ class MainActivity : Activity() {
         runShortcutCommand(tab.session, cmd)
     }
 
-    private fun runShortcutCommand(session: PtySession, cmd: String) {
+    internal fun runShortcutCommand(session: PtySession, cmd: String) {
         terminalView.ctrlArmed = false
         terminalView.altArmed = false
         terminalView.shiftArmed = false

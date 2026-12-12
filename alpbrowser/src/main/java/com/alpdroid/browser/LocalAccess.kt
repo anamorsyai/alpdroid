@@ -7,6 +7,13 @@ package com.alpdroid.browser
  * `Origin` / `Sec-Fetch-*` headers to requests made for a page, and a rebound request carries the attacker's name in
  * `Host`. Command-line clients (browserctl, curl, Playwright, puppeteer) send neither.
  */
+/**
+ * Whether a request looks like it came from a program running on this phone rather than from a web
+ * page. That is all it can tell: 127.0.0.1 is shared by every app on the device, and the Host header
+ * is whatever the client sets, so this is not a way to tell the user's own terminal programs from
+ * another installed app. Callers must not let it stand in for authentication on anything that
+ * exposes the user's data (see the auth gate in BrowserBridge).
+ */
 object LocalAccess {
     /** [headers] has lower-cased names. */
     fun allowed(headers: Map<String, String>): Boolean {

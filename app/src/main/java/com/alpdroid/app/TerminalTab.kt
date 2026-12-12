@@ -26,6 +26,10 @@ class TerminalTab(
      *  recreated would poke a defunct, no-longer-displayed view instead of the new one. */
     @Volatile var onOutput: (() -> Unit)? = null
 
+    /** Set while this tab's session is being recorded; the reader thread hands every output chunk
+     *  straight to it, so a recording sees exactly the bytes the emulator did. */
+    @Volatile var recorder: TerminalRecorder? = null
+
     /** Same reasoning and same re-binding as [onOutput] — the reader thread that calls this on
      *  EOF outlives any one MainActivity instance, so it must never close over `this@MainActivity`
      *  directly (see startReaderThread()/rebindTabOutputs()), or a shell exiting after the system

@@ -3,6 +3,7 @@ package com.alpdroid.app
 import android.content.Context
 import android.system.Os
 import android.system.OsConstants
+import android.system.StructStat
 import java.io.File
 import java.io.OutputStream
 import java.nio.file.Files
@@ -63,6 +64,12 @@ object AlpineBackup {
      *  in shared storage: the agent-API token, the LAN opencode-web password and the SSH server's root password. */
     private val NEVER_BACKED_UP = setOf("etc/alpdroid/bridge", "root/.opencode-web.env", "etc/alpdroid/ssh_password")
 
+    /** The entry's own modification time in seconds: from lstat when it was taken (it does not follow a symlink), else the file's. */
+    private fun entryMtime(lstat: StructStat?, file: File): Long {
+        val seconds = lstat?.st_mtime ?: (file.lastModified() / 1000)
+        return if (seconds > 0) seconds else System.currentTimeMillis() / 1000
+    }
+
     private fun addTree(writer: UstarWriter, base: File, file: File, count: IntArray, onEntry: (Int) -> Unit, isCancelled: () -> Boolean) {
         // Cooperative cancel, checked every 256 entries (not every file — a volatile read
         // per file over 500k files is measurable).
@@ -81,11 +88,11 @@ object AlpineBackup {
             when {
                 Files.isSymbolicLink(file.toPath()) -> {
                     val target = Os.readlink(file.absolutePath)
-                    writer.writeSymlink(relative, target)
+                    writer.writeSymlink(relative, target, entryMtime(lstat, file))
                     onEntry(++count[0])
                     return
                 }
-                file.isDirectory -> writer.writeDirectory(relative, mode)
+                file.isDirectory -> writer.writeDirectory(relative, mode, entryMtime(lstat, file))
                 // A FIFO (gpg-agent, some daemons drop these in a run/ dir) blocks forever on
                 // open/read since nothing else has it open for writing — wedging the single
                 // background executor this runs on, so no new tab can even start until the backup
@@ -136,6 +143,9 @@ object AlpineBackup {
         // preceding extended-header entry, not in the entry's own header.
         var pendingPath: String? = null
         var pendingLink: String? = null
+        // Directory times are applied after the whole archive is extracted, deepest first: writing a child updates
+        // its parent's mtime, so setting a directory's time as its entry is read would be undone by the next entry.
+        val dirTimes = mutableListOf<Pair<File, Long>>()
         GZIPInputStream(src.buffered()).use { input ->
             val header = ByteArray(512)
             while (true) {
@@ -146,6 +156,10 @@ object AlpineBackup {
                 val type = header[156].toInt().toChar()
                 val headerLink = header.readString(157, 100).trimEnd('\u0000')
                 val size = header.readString(124, 12).trimEnd('\u0000', ' ').toLongOrNull(8) ?: 0L
+                // The entry's own modification time. Archives written before this was honoured carry the backup's
+                // timestamp in every entry, which is what a restore then applies — no worse than before, and every
+                // archive written from now on carries the real times.
+                val mtime = header.readString(136, 12).trimEnd('\u0000', ' ').toLongOrNull(8) ?: 0L
                 // Every entry's header, extended ones included: a damaged or malicious archive used
                 // to extract anyway, because only names, types and sizes were ever read from it.
                 verifyHeaderChecksum(header, headerName)
@@ -217,6 +231,7 @@ object AlpineBackup {
                         if (Files.isSymbolicLink(dest.toPath())) throw SecurityException("backup entry is a directory over a symlink: $name")
                         verifiedDirs.add(destNormalized.toString())
                         runCatching { Os.chmod(dest.absolutePath, mode and 0xFFF) }
+                        if (mtime > 0) dirTimes += dest to mtime
                     }
                     '0', '\u0000' -> {
                         dest.parentFile?.mkdirs()
@@ -228,7 +243,13 @@ object AlpineBackup {
                         dest.outputStream().use { out -> copySized(input, out, size) }
                         skipPadding(input, size)
                         // Nofollow: dest could have become a symlink between mkdirs and write.
-                        if (!Files.isSymbolicLink(dest.toPath())) runCatching { Os.chmod(dest.absolutePath, mode and 0xFFF) }
+                        if (!Files.isSymbolicLink(dest.toPath())) {
+                            runCatching { Os.chmod(dest.absolutePath, mode and 0xFFF) }
+                            // The file's own time, so a restored tree keeps the times it was backed up with
+                            // (make, git, apk and find -newer all compare them). setLastModified follows a
+                            // symlink, hence the same nofollow guard as the chmod above.
+                            if (mtime > 0) runCatching { dest.setLastModified(mtime * 1000) }
+                        }
                     }
                     '2' -> {
                         // The entry's own path was already checked above, but that says nothing
@@ -262,6 +283,11 @@ object AlpineBackup {
                 }
                 onEntry(count)
             }
+        }
+        // Directory times last, deepest first, so no later entry can bump them. Symlinks are left alone: Java has no
+        // portable way to set a link's own time without following it.
+        dirTimes.sortedByDescending { it.first.path.length }.forEach { (dir, seconds) ->
+            runCatching { dir.setLastModified(seconds * 1000) }
         }
         // Atomic-ish swap: same filesystem, so rename is instant. Only reached when every
         // entry extracted cleanly — a failure above leaves the live tree untouched. The live
@@ -419,11 +445,11 @@ object AlpineBackup {
      *  Everything it writes is read back by [restore] above; [AlpineRootfs]'s own reader only
      *  ever reads Alpine's tarball, which is plain ustar. */
     internal class UstarWriter(private val out: OutputStream) {
-        fun writeDirectory(name: String, mode: Int = 0b111101101) = writeHeader(name, '5', 0, mode, "")
+        fun writeDirectory(name: String, mode: Int = 0b111101101, mtime: Long = nowSeconds()) = writeHeader(name, '5', 0, mode, "", mtime)
 
         fun writeFile(name: String, file: File, mode: Int) {
             val size = file.length()
-            writeHeader(name, '0', size, mode, "")
+            writeHeader(name, '0', size, mode, "", mtimeSeconds(file.lastModified()))
             file.inputStream().use { input ->
                 // Bounded to exactly the size already committed to the header above, not "until
                 // EOF" — a session is very likely still live while a backup runs, and a file that
@@ -452,7 +478,7 @@ object AlpineBackup {
             }
         }
 
-        fun writeSymlink(name: String, target: String) = writeHeader(name, '2', 0, 0b111111111, target)
+        fun writeSymlink(name: String, target: String, mtime: Long = nowSeconds()) = writeHeader(name, '2', 0, 0b111111111, target, mtime)
 
         fun finish() {
             val zeros = ByteArray(1024) // two zero blocks mark end-of-archive
@@ -464,7 +490,7 @@ object AlpineBackup {
             if (pad > 0) out.write(ByteArray(pad))
         }
 
-        private fun writeHeader(name: String, type: Char, size: Long, mode: Int, linkName: String) {
+        private fun writeHeader(name: String, type: Char, size: Long, mode: Int, linkName: String, mtime: Long) {
             // ustar's fields are fixed-width: 100 bytes for a name, 100 for a symlink target, and a
             // prefix(155)+name(100) split that only reaches 256 in total. Anything that does not fit
             // goes into a POSIX pax extended header written just before this entry. The old behaviour
@@ -492,17 +518,22 @@ object AlpineBackup {
                 shortLink = ""
             }
             if (paxPath != null || paxLink != null) writePaxHeader(name, paxPath, paxLink)
-            writeRawHeader(prefix, truncateUtf8(shortName, 100), type, size, mode, truncateUtf8(shortLink, 100))
+            writeRawHeader(prefix, truncateUtf8(shortName, 100), type, size, mode, truncateUtf8(shortLink, 100), mtime)
         }
 
-        private fun writeRawHeader(prefix: String, shortName: String, type: Char, size: Long, mode: Int, linkName: String) {
+        private fun writeRawHeader(prefix: String, shortName: String, type: Char, size: Long, mode: Int, linkName: String, mtime: Long) {
             val header = ByteArray(512)
             writeString(header, 0, 100, shortName)
             writeOctal(header, 100, 8, mode.toLong())
             writeOctal(header, 108, 8, 0) // uid
             writeOctal(header, 116, 8, 0) // gid
             writeOctal(header, 124, 12, size)
-            writeOctal(header, 136, 12, System.currentTimeMillis() / 1000)
+            // Each entry's own modification time, not the moment the backup ran: the field used to be
+            // System.currentTimeMillis(), so every file in every backup carried the backup's timestamp. Nothing
+            // in this app reads it back, so nobody noticed — but a restored rootfs then says every file was
+            // written at the same instant, which misleads anything that compares times (make, git, apk, find
+            // -newer), and the real times are gone for good once the tree is replaced.
+            writeOctal(header, 136, 12, mtime)
             for (i in 148 until 156) header[i] = ' '.code.toByte() // chksum placeholder
             header[156] = type.code.toByte()
             writeString(header, 157, 100, linkName)
@@ -556,7 +587,7 @@ object AlpineBackup {
             val data = records.toString().toByteArray(Charsets.UTF_8)
             val base = entryName.substringAfterLast('/')
             val paxName = "PaxHeaders.0/" + truncateUtf8(base, 80).ifEmpty { "entry" }
-            writeRawHeader("", paxName, 'x', data.size.toLong(), 0b110100100, "")
+            writeRawHeader("", paxName, 'x', data.size.toLong(), 0b110100100, "", nowSeconds())
             out.write(data)
             padTo512(data.size.toLong())
         }
@@ -589,6 +620,11 @@ object AlpineBackup {
             val len = minOf(bytes.size, maxLen)
             System.arraycopy(bytes, 0, buf, offset, len)
         }
+
+        private fun nowSeconds(): Long = System.currentTimeMillis() / 1000
+
+        /** [millis] in whole seconds, never negative, and never 0 (a 0 mtime field reads as "unset"). */
+        private fun mtimeSeconds(millis: Long): Long = if (millis > 0) millis / 1000 else nowSeconds()
 
         private fun writeOctal(buf: ByteArray, offset: Int, length: Int, value: Long) {
             val octal = java.lang.Long.toOctalString(value)

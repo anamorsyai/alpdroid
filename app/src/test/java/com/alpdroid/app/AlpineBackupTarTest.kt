@@ -21,6 +21,7 @@ class AlpineBackupTarTest {
         val mode: Int,
         val linkName: String,
         val data: ByteArray,
+        val mtime: Long,
     )
 
     /** Minimal ustar reader: 512-byte headers, octal fields, prefix+name join, checksum verified. */
@@ -57,7 +58,7 @@ class AlpineBackupTarTest {
             off += size.toInt()
             val pad = ((512 - (size % 512)) % 512).toInt()
             off += pad
-            entries += Entry(fullName, type, size, octal(header, 100, 8).toInt(), linkName, data)
+            entries += Entry(fullName, type, size, octal(header, 100, 8).toInt(), linkName, data, octal(header, 136, 12))
         }
         assertEquals("archive must end with two zero blocks", 2, zeroBlocks)
         return entries
@@ -119,6 +120,28 @@ class AlpineBackupTarTest {
         }
         val entries = write { w -> w.writeFile(deep, file, 0b110100100) }
         assertEquals(deep, entries[0].name)
+    }
+
+    @Test fun eachEntryCarriesItsOwnModificationTime() {
+        val file = File.createTempFile("alpdroid-tar-mtime", ".txt").apply {
+            writeText("timed\n")
+            deleteOnExit()
+        }
+        // A fixed, whole-second time in the past: the header field must be this file's own time, not the
+        // moment the archive was written (which is what it used to be, for every entry alike).
+        val stamp = 1_600_000_000L
+        assertTrue(file.setLastModified(stamp * 1000))
+        val dir = File.createTempFile("alpdroid-tar-mtime-dir", "").apply { delete(); mkdirs(); deleteOnExit() }
+        assertTrue(dir.setLastModified((stamp + 60) * 1000))
+
+        val entries = write { w ->
+            w.writeFile("timed", file, 0b110100100)
+            w.writeDirectory("timed-dir", 0b111101101, stamp + 60)
+        }
+
+        assertEquals("a file entry carries the file's own mtime", stamp, entries[0].mtime)
+        assertEquals("a directory entry carries the directory's own mtime", stamp + 60, entries[1].mtime)
+        assertTrue("the two entries must not share one timestamp", entries[0].mtime != entries[1].mtime)
     }
 
     @Test fun emptyFileStillFramesTheNextEntry() {

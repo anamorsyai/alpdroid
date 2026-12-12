@@ -78,6 +78,32 @@ class AlpineSnapshotsTest {
     }
 
     @Test
+    fun `restore keeps each entry's own modification time`() {
+        val root = tempDir().resolve("rootfs")
+        val dir = tempDir().resolve("snapshots")
+        write(File(root, "etc/hostname"), "alpine\n")
+        val fileTime = 1_600_000_000L
+        val dirTime = 1_600_000_100L
+        assertTrue(File(root, "etc/hostname").setLastModified(fileTime * 1000))
+        assertTrue(File(root, "etc").setLastModified(dirTime * 1000))
+
+        val snap = AlpineSnapshots.create(root, dir, stamp = "20260101-000020")
+
+        // A later change rewrites the file, the way a bad upgrade would.
+        write(File(root, "etc/hostname"), "broken\n")
+        assertTrue(File(root, "etc/hostname").setLastModified(1_700_000_000L * 1000))
+
+        AlpineBackup.restore(snap.file, root)
+
+        assertEquals(fileTime, File(root, "etc/hostname").lastModified() / 1000)
+        assertEquals(
+            "a directory's own time must survive too, not be bumped by the files restored into it",
+            dirTime,
+            File(root, "etc").lastModified() / 1000,
+        )
+    }
+
+    @Test
     fun `list is newest first and prune keeps the newest`() {
         val root = tempDir().resolve("rootfs")
         val dir = tempDir().resolve("snapshots")

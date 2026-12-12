@@ -344,7 +344,8 @@ object AlpineBackup {
      * `<length>` counts its own digits, the space and the newline. Unknown keys are kept; the
      * caller only reads the two it understands.
      */
-    private fun parsePaxRecords(data: ByteArray): Map<String, String> {
+    /** Parses a pax extended header's data ("<len> <key>=<value>\n" records). Shared with [AlpineRootfs]'s reader. */
+    internal fun parsePaxRecords(data: ByteArray): Map<String, String> {
         val records = HashMap<String, String>()
         var i = 0
         while (i < data.size) {

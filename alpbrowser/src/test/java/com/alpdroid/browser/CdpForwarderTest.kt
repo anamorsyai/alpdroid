@@ -45,8 +45,8 @@ class CdpForwarderTest {
         return s
     }
 
-    private fun forwarder(devtools: ServerSocket, open: Boolean = false): CdpForwarder {
-        val f = CdpForwarder(token, { val s = Socket("127.0.0.1", devtools.localPort); CdpForwarder.Link(s.getInputStream(), s.getOutputStream(), { s.close() }) }, { open })
+    private fun forwarder(devtools: ServerSocket): CdpForwarder {
+        val f = CdpForwarder(token, { val s = Socket("127.0.0.1", devtools.localPort); CdpForwarder.Link(s.getInputStream(), s.getOutputStream(), { s.close() }) })
         f.start(0)
         forwarders += f
         return f
@@ -78,23 +78,26 @@ class CdpForwarderTest {
         assertEquals(declared, r.substringAfter("\r\n\r\n").toByteArray().size)
     }
 
-    @Test fun `with open local access a program needs no token but a web page is refused`() {
+    @Test fun `a request with no token is refused before it reaches DevTools`() {
+        // What another app on the phone can send: no token, Host: 127.0.0.1, no origin headers. This
+        // port never accepted anything else (the "open local access" setting deliberately does not
+        // apply here), so the upstream must not even be contacted.
         val seen = ArrayList<String>()
-        val f = forwarder(fakeDevtools(seen), open = true)
-        val r = get(f.port, "/json/version")
-        assertTrue(r, r.startsWith("HTTP/1.1 200"))
-        assertTrue(r, r.contains("ws://127.0.0.1:9222/devtools/browser/abc"))
-        assertFalse(r.contains(token))
+        val f = forwarder(fakeDevtools(seen))
+        assertTrue(get(f.port, "/json/version").startsWith("HTTP/1.1 401"))
         assertTrue(get(f.port, "/json/version", "Origin: https://evil.test\r\n").startsWith("HTTP/1.1 401"))
         assertTrue(get(f.port, "/json/version", "Sec-Fetch-Mode: cors\r\n").startsWith("HTTP/1.1 401"))
-        // The token form keeps working, and still puts the token in the urls.
-        assertTrue(get(f.port, "/$token/json/version").contains("/$token/devtools/browser/abc"))
+        assertTrue("nothing may be relayed to DevTools without the token", seen.isEmpty())
+        // The token form keeps working, and still puts the token in the urls it hands out.
+        val r = get(f.port, "/$token/json/version")
+        assertTrue(r, r.startsWith("HTTP/1.1 200"))
+        assertTrue(r.contains("/$token/devtools/browser/abc"))
     }
 
     @Test fun `a DevTools that keeps the connection open after answering still gets its answer through`() {
-        val f = forwarder(fakeDevtools(ArrayList(), holdOpen = true), open = true)
+        val f = forwarder(fakeDevtools(ArrayList(), holdOpen = true))
         val t0 = System.currentTimeMillis()
-        val r = get(f.port, "/json/version")
+        val r = get(f.port, "/$token/json/version")
         assertTrue(r, r.startsWith("HTTP/1.1 200") && r.contains("webSocketDebuggerUrl"))
         assertTrue("answered by length, not by waiting for the socket to close", System.currentTimeMillis() - t0 < 4_000)
     }

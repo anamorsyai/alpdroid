@@ -171,9 +171,23 @@ object AlpineSession {
         return env
     }
 
+    /**
+     * Prepended to every guest command: an EXIT trap that kills whatever a tool left running in the
+     * shell's own process group, so a detached daemon (a server started with `&`, a background
+     * build) can't outlive the tab that started it.
+     *
+     * `$$` must reach the shell unescaped: it has to expand to the shell's pid, because `kill`
+     * treats `-<pid>` as "that whole process group". This string used to be written with the
+     * dollars backslash-escaped (`-\$\$`), so the shell handed `kill` the literal two characters
+     * `$$` instead of a number, every invocation failed with "illegal pid", and the trap silently
+     * did nothing at all. `--` is gone too: busybox/dash `kill` does not accept it as an
+     * end-of-options marker, so it was read as another (invalid) pid.
+     */
+    internal const val EXIT_REAPER = "trap 'kill -9 -\$\$ 2>/dev/null' EXIT; "
+
     /** The interactive shell wrapper: it never execs the shell, so its EXIT trap runs and reaps
-     *  any daemon a tool detached into the same process group. See startAlpine. */
-    private const val INTERACTIVE_COMMAND = "trap 'kill -9 -- -\\$\\$ 2>/dev/null' EXIT; /bin/sh -i"
+     *  any daemon a tool detached into the same process group. See [EXIT_REAPER]. */
+    private val INTERACTIVE_COMMAND = EXIT_REAPER + "/bin/sh -i"
 
     private fun startSystemShell(context: Context, bridge: File, rows: Int, cols: Int): PtySession {
         val env = mapOf(
@@ -210,7 +224,7 @@ object AlpineSession {
             guestTmpPath = guestTmp.absolutePath,
             sharedStorage = if (StorageAccess.isGranted(context) && storageRoot.isDirectory) storageRoot.absolutePath else null,
             removableBinds = removableDriveBinds(context, root),
-            command = "trap 'kill -9 -- -\$\$ 2>/dev/null' EXIT; $command",
+            command = EXIT_REAPER + command,
         )
         val env = mapOf(
             "HOME" to "/root",

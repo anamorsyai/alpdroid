@@ -139,7 +139,7 @@ class BrowserctlScriptTest {
      *  never leak into the test; [extra] adds fake tools (e.g. a recording update-ca-certificates). */
     private fun toolPath(extra: Map<String, String> = emptyMap()): String {
         val bin = File(work, "bin").apply { mkdirs() }
-        for (tool in listOf("wget", "sed", "tr", "grep", "mkdir", "cat", "base64", "mktemp", "od", "head", "wc", "rm", "date")) {
+        for (tool in listOf("wget", "sed", "tr", "grep", "mkdir", "cat", "base64", "mktemp", "od", "head", "wc", "rm", "date", "chmod")) {
             val real = listOf("/usr/bin", "/bin", "/usr/local/bin").map { File(it, tool) }.firstOrNull { it.exists() } ?: continue
             val link = File(bin, tool)
             if (!link.exists()) java.nio.file.Files.createSymbolicLink(link.toPath(), real.toPath())
@@ -468,6 +468,38 @@ class BrowserctlScriptTest {
         assertFalse("an empty request body is not written", File(dir, "request.body").exists())
         assertTrue(File(dir, "meta.json").readText().contains("abc"))
         assertEquals(2, run("save", "abc").code)
+    }
+
+    @Test fun capturedEvidenceIsWrittenOwnerOnly() {
+        // Captured traffic carries cookies and Authorization headers, and /sdcard is shared with every
+        // app on the phone, so the shell's default umask made all of it world-readable.
+        assumeTrue(
+            "needs POSIX file permissions",
+            runCatching { java.nio.file.Files.getPosixFilePermissions(work.toPath()) }.isSuccess,
+        )
+        val dir = File(work, "evidence-modes")
+        assertEquals(0, run("save", "abc", "--dir", dir.absolutePath).code)
+        val out = File(work, "one-request.txt")
+        assertEquals(0, run("save", "abc", "--out", out.absolutePath).code)
+        val har = File(work, "capture.har")
+        assertEquals(0, run("har", "--out", har.absolutePath).code)
+        val shot = File(work, "shot.png")
+        assertEquals(0, run("shot", "--out", shot.absolutePath).code)
+        val ownerOnly = setOf(
+            java.nio.file.attribute.PosixFilePermission.OWNER_READ,
+            java.nio.file.attribute.PosixFilePermission.OWNER_WRITE,
+        )
+        for (f in listOf(
+            File(dir, "request.txt"), File(dir, "response.txt"), File(dir, "meta.json"),
+            File(dir, "response.body"), out, har, shot,
+        )) {
+            assertTrue("$f must exist", f.isFile)
+            assertEquals(
+                "$f must be owner-only",
+                ownerOnly,
+                java.nio.file.Files.getPosixFilePermissions(f.toPath()),
+            )
+        }
     }
 
     @Test fun historyFiltersBecomeAQuery() {

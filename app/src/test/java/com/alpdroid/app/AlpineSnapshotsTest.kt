@@ -1,0 +1,100 @@
+package com.alpdroid.app
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+import java.nio.file.Files
+
+/**
+ * Snapshot coverage with no Android dependency: a real tree goes through the production tar writer,
+ * the live tree is then changed the way a bad upgrade changes it, and the snapshot is restored over
+ * it. (The Context-taking [AlpineSnapshots.restore] only adds the ready marker on top of the tar
+ * half exercised here.)
+ */
+class AlpineSnapshotsTest {
+    private fun tempDir(): File = Files.createTempDirectory("alp-snap").toFile()
+
+    private fun write(file: File, text: String) {
+        file.parentFile?.mkdirs()
+        file.writeText(text)
+    }
+
+    @Test
+    fun `create then list sees the snapshot`() {
+        val root = tempDir().resolve("rootfs")
+        val dir = tempDir().resolve("snapshots")
+        write(File(root, "etc/hostname"), "alpine\n")
+
+        val snap = AlpineSnapshots.create(root, dir, stamp = "20260101-000000")
+
+        assertTrue(snap.file.isFile)
+        assertEquals("snapshot-20260101-000000.tar.gz", snap.file.name)
+        assertTrue(snap.bytes > 0)
+        val listed = AlpineSnapshots.list(dir)
+        assertEquals(1, listed.size)
+        assertEquals(snap.file.name, listed.first().file.name)
+    }
+
+    @Test
+    fun `restore puts the old contents back and drops files added since`() {
+        val root = tempDir().resolve("rootfs")
+        val dir = tempDir().resolve("snapshots")
+        write(File(root, "etc/hostname"), "alpine\n")
+        write(File(root, "etc/motd"), "welcome\n")
+        val snap = AlpineSnapshots.create(root, dir, stamp = "20260101-000001")
+
+        write(File(root, "etc/hostname"), "broken\n")
+        File(root, "etc/motd").delete()
+        write(File(root, "etc/new-file"), "junk\n")
+
+        AlpineBackup.restore(snap.file, root)
+
+        assertEquals("alpine\n", File(root, "etc/hostname").readText())
+        assertEquals("welcome\n", File(root, "etc/motd").readText())
+        assertFalse(File(root, "etc/new-file").exists())
+    }
+
+    @Test
+    fun `list is newest first and prune keeps the newest`() {
+        val root = tempDir().resolve("rootfs")
+        val dir = tempDir().resolve("snapshots")
+        write(File(root, "etc/hostname"), "alpine\n")
+        listOf("20260101-000001", "20260101-000002", "20260101-000003").forEach { stamp ->
+            val f = AlpineSnapshots.create(root, dir, stamp = stamp).file
+            // Directory order and mtime resolution can't be trusted on every filesystem, so pin them.
+            f.setLastModified(stamp.substringAfter('-').toLong())
+        }
+
+        val listed = AlpineSnapshots.list(dir)
+        assertEquals(3, listed.size)
+        assertEquals("snapshot-20260101-000003.tar.gz", listed.first().file.name)
+
+        AlpineSnapshots.prune(dir, keep = 2)
+        val left = AlpineSnapshots.list(dir).map { it.file.name }
+        assertEquals(2, left.size)
+        assertTrue(left.contains("snapshot-20260101-000003.tar.gz"))
+        assertTrue(left.contains("snapshot-20260101-000002.tar.gz"))
+    }
+
+    @Test
+    fun `list on a directory that does not exist is empty`() {
+        assertTrue(AlpineSnapshots.list(tempDir().resolve("never-created")).isEmpty())
+    }
+
+    @Test
+    fun `delete removes one snapshot and leaves the rest`() {
+        val root = tempDir().resolve("rootfs")
+        val dir = tempDir().resolve("snapshots")
+        write(File(root, "etc/hostname"), "alpine\n")
+        val a = AlpineSnapshots.create(root, dir, stamp = "20260101-000010")
+        val b = AlpineSnapshots.create(root, dir, stamp = "20260101-000011")
+
+        assertTrue(AlpineSnapshots.delete(a.file))
+
+        assertFalse(a.file.exists())
+        assertTrue(b.file.exists())
+        assertEquals(1, AlpineSnapshots.list(dir).size)
+    }
+}

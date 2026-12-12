@@ -3,6 +3,7 @@ package com.alpdroid.app
 import android.view.View
 import android.widget.LinearLayout
 import android.widget.TextView
+import com.alpdroid.app.files.FileOps
 import com.google.android.material.materialswitch.MaterialSwitch
 
 /**
@@ -81,6 +82,49 @@ internal fun MainActivity.buildBackupCategory(panel: LinearLayout) {
             },
         )
 
+        // Snapshots: rollback points taken on purpose, kept in the app folder so an upgrade that
+        // goes wrong can be undone without hunting for a backup file the user had to manage.
+        panel.addView(sectionLabel("Snapshots"))
+        panel.addView(
+            devNote("Point-in-time copies of Alpine, kept in the app folder. Restoring one replaces the Alpine filesystem; /sdcard is untouched. The newest 5 are kept."),
+        )
+        panel.addView(
+            pillButton().apply {
+                text = "Take a snapshot"
+                setOnClickListener { takeAlpineSnapshot(panel) }
+            },
+        )
+        val snapshots = AlpineSnapshots.list(AlpineSnapshots.dir(activity))
+        if (snapshots.isEmpty()) {
+            panel.addView(devNote("No snapshots yet."))
+        }
+        snapshots.forEach { snapshot ->
+            panel.addView(
+                devCard(
+                    snapshot.file.name,
+                    lines = listOf(
+                        "Size" to FileOps.humanSize(snapshot.bytes),
+                        "Taken" to snapshotLabel(snapshot.createdAt),
+                    ),
+                ),
+            )
+            panel.addView(
+                pillButton().apply {
+                    text = "Restore this snapshot"
+                    setOnClickListener { confirmRestoreSnapshot(panel, snapshot) }
+                },
+            )
+            panel.addView(
+                pillButton().apply {
+                    text = "Delete this snapshot"
+                    setOnClickListener {
+                        AlpineSnapshots.delete(snapshot.file)
+                        buildBackupCategory(panel)
+                    }
+                },
+            )
+        }
+
         // The setup screen's own "Grant shared-storage access" banner only exists briefly,
         // during first-run setup — if the moment is missed there (or storage is revoked later),
         // this is the only other way back to it, always reachable regardless of setup state.
@@ -156,4 +200,58 @@ internal fun MainActivity.buildBackupCategory(panel: LinearLayout) {
                 }
             },
         )
+}
+
+internal fun snapshotLabel(createdAtMs: Long): String =
+    java.text.SimpleDateFormat("d MMM yyyy, HH:mm", java.util.Locale.US).format(java.util.Date(createdAtMs))
+
+internal fun MainActivity.takeAlpineSnapshot(panel: LinearLayout) {
+    val app = application as AlpineTermApp
+    val root = AlpineRootfs.rootDir(this)
+    val destDir = AlpineSnapshots.dir(this)
+    android.widget.Toast.makeText(this, "Taking a snapshot…", android.widget.Toast.LENGTH_SHORT).show()
+    app.backupRestoreExecutor.execute {
+        val ok = runCatching { AlpineSnapshots.create(root, destDir) }.isSuccess
+        if (ok) runCatching { AlpineSnapshots.prune(destDir) }
+        mainHandler.post {
+            if (isFinishing || isDestroyed) return@post
+            android.widget.Toast.makeText(this, if (ok) "Snapshot saved" else "Snapshot failed", android.widget.Toast.LENGTH_SHORT).show()
+            buildBackupCategory(panel)
+        }
+    }
+}
+
+/** Restoring replaces the whole Alpine tree, so every open session closes first, off the main thread. */
+internal fun MainActivity.confirmRestoreSnapshot(panel: LinearLayout, snapshot: AlpineSnapshots.Snapshot) {
+    com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
+        .setTitle("Restore ${snapshot.file.name}?")
+        .setMessage("This replaces the entire current Alpine installation with the snapshot. All open sessions will be closed. Anything created since the snapshot is lost; /sdcard is untouched.")
+        .setPositiveButton("Restore") { _, _ -> restoreAlpineSnapshot(panel, snapshot) }
+        .setNegativeButton("Cancel", null)
+        .show()
+}
+
+internal fun MainActivity.restoreAlpineSnapshot(panel: LinearLayout, snapshot: AlpineSnapshots.Snapshot) {
+    val app = application as AlpineTermApp
+    val root = AlpineRootfs.rootDir(this)
+    pendingSessionStarts++
+    val closingSessions = tabs.toList().onEach { it.session.destroy() }
+    android.widget.Toast.makeText(this, "Restoring…", android.widget.Toast.LENGTH_SHORT).show()
+    app.backupRestoreExecutor.execute {
+        closingSessions.forEach { it.session.awaitExit(2000) }
+        // Servers started from this rootfs (opencode web, sshd) have to be gone before it is swapped.
+        OpencodeWeb.stopProxy(); app.services.stopAll(); app.services.awaitAllStopped(4000)
+        val ok = runCatching { AlpineSnapshots.restore(this, snapshot.file, root, snapshot.file.name) }.isSuccess
+        mainHandler.post {
+            pendingSessionStarts--
+            if (isFinishing || isDestroyed) return@post
+            android.widget.Toast.makeText(this, if (ok) "Snapshot restored" else "Restore failed", android.widget.Toast.LENGTH_SHORT).show()
+            if (ok) {
+                hideSettingsSheet()
+                addTab()
+            } else {
+                buildBackupCategory(panel)
+            }
+        }
+    }
 }

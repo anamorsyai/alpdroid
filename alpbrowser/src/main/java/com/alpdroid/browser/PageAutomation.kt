@@ -207,6 +207,11 @@ class PageAutomation(private val app: AlpBrowserApp) : PageControl {
 
     private class ShotError(message: String) : Exception(message)
 
+    private companion object {
+        /** How many screenfuls a whole-page capture may take: each one is a scroll plus a 160ms settle. */
+        const val MAX_FULL_PAGE_STEPS = 40
+    }
+
     /** WebView.getScale is a WebView method, so like every other one it may only run on the main thread. */
     @Suppress("DEPRECATION")
     private suspend fun scaleOf(wv: WebView): Float = withContext(Dispatchers.Main) { wv.scale.takeIf { it > 0f } ?: wv.resources.displayMetrics.density }
@@ -264,15 +269,24 @@ class PageAutomation(private val app: AlpBrowserApp) : PageControl {
         val out = Bitmap.createBitmap(wv.width, docPx, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(out)
         val step = (m.getDouble("vh") * 0.9).coerceAtLeast(100.0)
+        // The loop used to stop at 40 screenfuls whatever the page height, so on a short viewport a tall page was
+        // captured with its bottom silently missing — a screenshot that looks like the whole page and is not. The
+        // work is still bounded, but a page that needs more than the budget now fails with a message that says so.
+        val steps = requiredSteps(docCss, step)
+        if (steps > MAX_FULL_PAGE_STEPS) {
+            throw ShotError(
+                "the page is ${docCss.toInt()} px tall, which needs $steps screenfuls to capture whole (limit $MAX_FULL_PAGE_STEPS); " +
+                    "capture a region with --selector instead of getting a picture with the bottom cut off",
+            )
+        }
         var y = 0.0
-        var steps = 0
-        while (y < docCss && steps < 40) {
+        for (i in 0 until steps) {
             val at = callAsync(wv, "window.scrollTo(0,$y);await new Promise(r=>setTimeout(r,160));return window.scrollY;", 10_000)
             val actual = at.optDouble("result", y)
             val part = drawViewport(wv)
             canvas.drawBitmap(part, 0f, (actual * s).toFloat(), null)
             part.recycle()
-            y += step; steps++
+            y += step
         }
         callAsync(wv, "window.scrollTo(0," + m.getDouble("y") + ");return 0;", 5_000)
         return out
@@ -340,3 +354,14 @@ class PageAutomation(private val app: AlpBrowserApp) : PageControl {
  */
 internal fun cookieHosts(historyHosts: List<String>, tabHosts: List<String>, cap: Int = 200): List<String> =
     (tabHosts + historyHosts.asReversed()).filter { it.isNotBlank() }.distinct().take(cap)
+
+/**
+ * Screenfuls needed to cover a page [docCss] tall when each step scrolls [stepCss]: rounded up, and never 0.
+ *
+ * Kept as a plain function so the arithmetic that decides whether a whole-page capture is possible can be tested
+ * without a device: getting it wrong is what produced screenshots with the bottom of the page missing.
+ */
+internal fun requiredSteps(docCss: Double, stepCss: Double): Int {
+    if (stepCss <= 0.0) return Int.MAX_VALUE
+    return kotlin.math.ceil(docCss / stepCss).toInt().coerceAtLeast(1)
+}

@@ -166,8 +166,22 @@ class BrowserBridge(
             val query = if (qIdx >= 0) parseQuery(rawPath.substring(qIdx + 1)) else emptyMap()
 
             // Token: Bearer header or ?token=. Constant-time-ish compare.
+            //
+            // "Open local access" is a convenience for programs the user runs on the phone, and it
+            // cannot be a security boundary: 127.0.0.1 is shared by every app on the device (see the
+            // worker-pool comment above) and LocalAccess.allowed() can only look at the Host header,
+            // which any HTTP client sets for itself. So it covers just the two endpoints that give
+            // nothing away, /ping and /ca. It used to bypass the token for everything, which meant any
+            // installed app could read every captured request, response body and cookie through
+            // /history, /har and /cookies, or run JavaScript in the user's logged-in page through
+            // /eval, with no token at all. browserctl always has the real token in
+            // /etc/alpdroid/alpbrowser.env, so the agent is unaffected.
             val presented = authHeader?.removePrefix("Bearer ")?.trim() ?: query["token"] ?: ""
-            if (!tokenOk(presented) && !(openAccess() && LocalAccess.allowed(hdrs))) { respond(sock.getOutputStream(), 401, error("unauthorized")); return }
+            val openRoute = path == "/v1/ping" || path == "/v1/ca"
+            if (!tokenOk(presented) && !(openRoute && openAccess() && LocalAccess.allowed(hdrs))) {
+                respond(sock.getOutputStream(), 401, error("unauthorized: pass the token from /etc/alpdroid/alpbrowser.env (open local access covers only /ping and /ca)"))
+                return
+            }
 
             if (contentLength > MAX_BODY_BYTES) { respond(sock.getOutputStream(), 400, error("request body too large")); return }
             // Exactly Content-Length BYTES, decoded as UTF-8 afterwards: counting characters instead would hang on (or cut)

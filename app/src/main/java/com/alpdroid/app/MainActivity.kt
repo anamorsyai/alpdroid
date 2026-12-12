@@ -570,16 +570,16 @@ class MainActivity : Activity() {
 
     private val settingsCategories: List<SettingsCategory> by lazy {
         listOf(
-            SettingsCategory("Guide", "How every feature works — read this first", R.drawable.ic_info, ::buildGuideCategory),
-            SettingsCategory("Display & Theme", "Theme, font, ligatures, extra keys row", R.drawable.ic_palette, { buildDisplayCategory(it) }),
-            SettingsCategory("Sessions & Background", "Survive backgrounding, battery, bell", R.drawable.ic_sync, { buildSessionsCategory(it) }),
-            SettingsCategory("Packages & Toolchains", "Install tools, search Alpine's package index", R.drawable.ic_download, { buildPackagesCategory(it) }),
-            SettingsCategory("Backup & Storage", "Backup/restore Alpine, shared storage, reinstall", R.drawable.ic_backup, { buildBackupCategory(it) }),
-            SettingsCategory("Network & SSH", "SSH, DNS, mirrors, local web preview", R.drawable.ic_wifi, { buildNetworkCategory(it) }),
-            SettingsCategory("Agent access & GitHub", "Let terminal agents control the app; sign in to GitHub", R.drawable.ic_link, { buildAgentCategory(it) }),
-            SettingsCategory("Plugins", "Custom panels: fields, buttons and scripts you or an agent add", R.drawable.ic_star, { buildPluginsCategory(it) }),
-            SettingsCategory("Devices", "SD cards, USB drives & devices, network adapters, Wi-Fi", R.drawable.ic_folder, ::buildDevicesCategory),
-            SettingsCategory("About", "Version", R.drawable.ic_info, { buildAboutCategory(it) }),
+            SettingsCategory(getString(R.string.settings_cat_guide_title), getString(R.string.settings_cat_guide_subtitle), R.drawable.ic_info, ::buildGuideCategory),
+            SettingsCategory(getString(R.string.settings_cat_display_title), getString(R.string.settings_cat_display_subtitle), R.drawable.ic_palette, { buildDisplayCategory(it) }),
+            SettingsCategory(getString(R.string.settings_cat_sessions_title), getString(R.string.settings_cat_sessions_subtitle), R.drawable.ic_sync, { buildSessionsCategory(it) }),
+            SettingsCategory(getString(R.string.settings_cat_packages_title), getString(R.string.settings_cat_packages_subtitle), R.drawable.ic_download, { buildPackagesCategory(it) }),
+            SettingsCategory(getString(R.string.settings_cat_backup_title), getString(R.string.settings_cat_backup_subtitle), R.drawable.ic_backup, { buildBackupCategory(it) }),
+            SettingsCategory(getString(R.string.settings_cat_network_title), getString(R.string.settings_cat_network_subtitle), R.drawable.ic_wifi, { buildNetworkCategory(it) }),
+            SettingsCategory(getString(R.string.settings_cat_agent_title), getString(R.string.settings_cat_agent_subtitle), R.drawable.ic_link, { buildAgentCategory(it) }),
+            SettingsCategory(getString(R.string.settings_cat_plugins_title), getString(R.string.settings_cat_plugins_subtitle), R.drawable.ic_star, { buildPluginsCategory(it) }),
+            SettingsCategory(getString(R.string.settings_cat_devices_title), getString(R.string.settings_cat_devices_subtitle), R.drawable.ic_folder, ::buildDevicesCategory),
+            SettingsCategory(getString(R.string.settings_cat_about_title), getString(R.string.settings_cat_about_subtitle), R.drawable.ic_info, { buildAboutCategory(it) }),
         )
     }
 
@@ -589,7 +589,7 @@ class MainActivity : Activity() {
         settingsPanel.removeAllViews()
         settingsPanel.addView(
             TextView(this).apply {
-                text = "Settings"
+                text = getString(R.string.settings_title)
                 textSize = 22f
                 typeface = Typeface.DEFAULT_BOLD
                 setTextColor(0xFFE7ECEF.toInt())

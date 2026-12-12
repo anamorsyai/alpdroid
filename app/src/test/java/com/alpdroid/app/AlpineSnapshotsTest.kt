@@ -2,6 +2,7 @@ package com.alpdroid.app
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -54,6 +55,26 @@ class AlpineSnapshotsTest {
         assertEquals("alpine\n", File(root, "etc/hostname").readText())
         assertEquals("welcome\n", File(root, "etc/motd").readText())
         assertFalse(File(root, "etc/new-file").exists())
+    }
+
+    @Test
+    fun `two snapshots in the same second do not overwrite each other`() {
+        val root = tempDir().resolve("rootfs")
+        val dir = tempDir().resolve("snapshots")
+        write(File(root, "etc/hostname"), "alpine\n")
+
+        val a = AlpineSnapshots.create(root, dir, stamp = "20260101-000000")
+        write(File(root, "etc/hostname"), "changed\n")
+        val b = AlpineSnapshots.create(root, dir, stamp = "20260101-000000")
+
+        assertNotEquals(a.file, b.file)
+        assertEquals("snapshot-20260101-000000.tar.gz", a.file.name)
+        assertEquals("snapshot-20260101-000000-2.tar.gz", b.file.name)
+        assertEquals(2, AlpineSnapshots.list(dir).size)
+        // The first snapshot is still the first tree, not a copy of the second: it can still be rolled back to.
+        write(File(root, "etc/hostname"), "broken\n")
+        AlpineBackup.restore(a.file, root)
+        assertEquals("alpine\n", File(root, "etc/hostname").readText())
     }
 
     @Test

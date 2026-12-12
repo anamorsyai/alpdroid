@@ -62,7 +62,7 @@ class MainActivity : Activity() {
     private lateinit var grantStorageButton: Button
     private lateinit var startTerminalButton: Button
     private lateinit var retryButton: Button
-    private lateinit var storageStatusText: TextView
+    internal lateinit var storageStatusText: TextView
     internal lateinit var extraKeysScroll: HorizontalScrollView
     private lateinit var tabBar: LinearLayout
     internal lateinit var extraKeysRow: LinearLayout
@@ -102,7 +102,7 @@ class MainActivity : Activity() {
     // in short, so a shell surviving in the background across an Activity recreation isn't torn
     // down just because the (unrelated) Activity object holding the UI was.
     internal val tabs get() = (application as AlpineTermApp).tabs
-    private var activeTabIndex: Int
+    internal var activeTabIndex: Int
         get() = (application as AlpineTermApp).activeTabIndex
         set(value) { (application as AlpineTermApp).activeTabIndex = value }
     private var nextTabId: Int
@@ -119,7 +119,7 @@ class MainActivity : Activity() {
 
     // Delegated to the Application for the same reason tabs/activeTabIndex above are — see
     // AlpineTermApp.pendingSessionStarts.
-    private var pendingSessionStarts: Int
+    internal var pendingSessionStarts: Int
         get() = (application as AlpineTermApp).pendingSessionStarts
         set(value) { (application as AlpineTermApp).pendingSessionStarts = value }
 
@@ -574,7 +574,7 @@ class MainActivity : Activity() {
             SettingsCategory("Display & Theme", "Theme, font, ligatures, extra keys row", R.drawable.ic_palette, { buildDisplayCategory(it) }),
             SettingsCategory("Sessions & Background", "Survive backgrounding, battery, bell", R.drawable.ic_sync, { buildSessionsCategory(it) }),
             SettingsCategory("Packages & Toolchains", "Install tools, search Alpine's package index", R.drawable.ic_download, { buildPackagesCategory(it) }),
-            SettingsCategory("Backup & Storage", "Backup/restore Alpine, shared storage, reinstall", R.drawable.ic_backup, ::buildBackupCategory),
+            SettingsCategory("Backup & Storage", "Backup/restore Alpine, shared storage, reinstall", R.drawable.ic_backup, { buildBackupCategory(it) }),
             SettingsCategory("Network & SSH", "SSH, DNS, mirrors, local web preview", R.drawable.ic_wifi, ::buildNetworkCategory),
             SettingsCategory("Agent access & GitHub", "Let terminal agents control the app; sign in to GitHub", R.drawable.ic_link, ::buildAgentCategory),
             SettingsCategory("Plugins", "Custom panels: fields, buttons and scripts you or an agent add", R.drawable.ic_star, ::buildPluginsCategory),
@@ -685,155 +685,12 @@ class MainActivity : Activity() {
 
 
 
-    private val backupCancelled = java.util.concurrent.atomic.AtomicBoolean(false)
-    private val restoreCancelled = java.util.concurrent.atomic.AtomicBoolean(false)
-    private var backupCancelBtn: Button? = null
-    private var restoreCancelBtn: Button? = null
+    internal val backupCancelled = java.util.concurrent.atomic.AtomicBoolean(false)
+    internal val restoreCancelled = java.util.concurrent.atomic.AtomicBoolean(false)
+    internal var backupCancelBtn: Button? = null
+    internal var restoreCancelBtn: Button? = null
 
-    private fun buildBackupCategory(panel: LinearLayout) {
-        panel.addView(sectionLabel("Backup"))
-        panel.addView(guideLink("Backup & restore"))
-        panel.addView(
-            TextView(this).apply {
-                text = "App-folder backups are deleted if the app is uninstalled — use \"chosen file\" to keep one in Downloads, on an SD card, or in the cloud."
-                setTextColor(0xFF8B93A1.toInt())
-                textSize = 12f
-                setPadding(0, 0, 0, dp(6))
-            },
-        )
-        panel.addView(
-            pillButton().apply {
-                text = "Backup Alpine (app folder)"
-                setOnClickListener { backupAlpine() }
-            },
-        )
-        panel.addView(
-            pillButton().apply {
-                text = "Backup Alpine to chosen file…"
-                setOnClickListener { backupAlpineToChosenFile() }
-            },
-        )
-        backupCancelBtn = pillButton().apply {
-            text = "Cancel backup"
-            visibility = View.GONE
-            setOnClickListener { backupCancelled.set(true) }
-        }
-        panel.addView(backupCancelBtn)
-        panel.addView(
-            MaterialSwitch(this).apply {
-                text = "Automatic weekly backup (keeps the newest 3)"
-                setTextColor(0xFFD4D4D4.toInt())
-                isChecked = settingsStore.autoBackupEnabled
-                setOnCheckedChangeListener { _, checked -> settingsStore.autoBackupEnabled = checked }
-            },
-        )
-        panel.addView(
-            pillButton().apply {
-                text = "Restore Alpine from backup"
-                setOnClickListener { restoreAlpinePicker() }
-            },
-        )
-        panel.addView(
-            pillButton().apply {
-                text = "Restore Alpine from chosen file…"
-                setOnClickListener { restoreAlpineFromChosenFile() }
-            },
-        )
-        restoreCancelBtn = pillButton().apply {
-            text = "Cancel restore"
-            visibility = View.GONE
-            setOnClickListener { restoreCancelled.set(true) }
-        }
-        panel.addView(restoreCancelBtn)
-        panel.addView(
-            pillButton().apply {
-                text = "Export settings"
-                setOnClickListener { exportSettings() }
-            },
-        )
-        panel.addView(
-            pillButton().apply {
-                text = "Import settings"
-                setOnClickListener { importSettingsPicker() }
-            },
-        )
 
-        // The setup screen's own "Grant shared-storage access" banner only exists briefly,
-        // during first-run setup — if the moment is missed there (or storage is revoked later),
-        // this is the only other way back to it, always reachable regardless of setup state.
-        panel.addView(sectionLabel("Shared storage"))
-        storageStatusText = TextView(this).apply {
-            setTextColor(0xFFD4D4D4.toInt())
-            textSize = 13f
-        }
-        panel.addView(storageStatusText)
-        refreshStorageRow()
-        panel.addView(
-            pillButton().apply {
-                text = "Grant / manage access"
-                setOnClickListener { startActivity(StorageAccess.requestIntent(this@MainActivity)) }
-            },
-        )
-        // A running session's proot already made its bind-mount decision at launch — granting
-        // storage afterward can't change an already-running shell, only a new one. This is the
-        // "hot reload" for that: closes the current tab and opens a fresh one in its place,
-        // rather than making the user hunt for a brand new tab number just to pick it up.
-        panel.addView(
-            pillButton().apply {
-                text = "Restart current session"
-                setOnClickListener {
-                    hideSettingsSheet()
-                    // Bridges the gap between destroy() below and addTab() actually being called
-                    // right after it — addTab() increments pendingSessionStarts itself once it
-                    // runs, so this hands off to that rather than double-counting.
-                    pendingSessionStarts++
-                    tabs.getOrNull(activeTabIndex)?.session?.destroy()
-                    addTab()
-                    pendingSessionStarts--
-                }
-            },
-        )
-        // The only way an already-set-up install picks up a change to which Alpine release the
-        // app downloads (e.g. this build pinning to v3.22 instead of "latest-stable" to avoid a
-        // newer apk-tools 3.x incompatibility) is a fresh download — short of a full app
-        // uninstall/reinstall, this is that: wipes the current rootfs and closes every open tab,
-        // so the very next one triggers the normal first-run setup flow again from scratch.
-        panel.addView(
-            pillButton().apply {
-                text = "Reinstall Alpine (fresh download)"
-                setOnClickListener {
-                    com.google.android.material.dialog.MaterialAlertDialogBuilder(this@MainActivity)
-                        .setTitle("Reinstall Alpine?")
-                        .setMessage("Deletes the current Alpine installation and closes all sessions. The next session will download a fresh copy. Anything you saved inside Alpine's own filesystem (not /sdcard) will be lost.")
-                        .setPositiveButton("Reinstall") { _, _ ->
-                            hideSettingsSheet()
-                            // Held across the whole async wipe (unlike "Restart current session"'s
-                            // handoff, addTab() here doesn't run until well after this returns) and
-                            // handed off to addTab()'s own increment right before calling it.
-                            pendingSessionStarts++
-                            val closingSessions = tabs.toList().onEach { it.session.destroy() }
-                            val app = application as AlpineTermApp
-                            app.backgroundExecutor.execute {
-                                // See confirmRestore()'s equivalent wait: destroy() only requests
-                                // the process die, and wiping the rootfs right away risks racing
-                                // one that's still exiting and still touching files underneath it.
-                                closingSessions.forEach { it.session.awaitExit(2000) }
-                                // Servers running from this rootfs (opencode web, sshd) must be gone before it is wiped.
-                                OpencodeWeb.stopProxy(); app.services.stopAll(); app.services.awaitAllStopped(4000)
-                                runCatching { AlpineRootfs.wipeForReinstall(this@MainActivity) }
-                                mainHandler.post {
-                                    pendingSessionStarts--
-                                    // This screen may be gone by now (swiped away mid-wipe): a new one starts its own session.
-                                    if (!isFinishing && !isDestroyed) addTab()
-                                }
-                            }
-                        }
-                        .setNegativeButton("Cancel", null)
-                        .show()
-                }
-            },
-        )
-    }
 
     /** The "Running in the background" list currently on screen (Network & SSH), redrawn when a service starts or ends. */
     private var servicesBox: LinearLayout? = null
@@ -1796,7 +1653,7 @@ class MainActivity : Activity() {
         }.start()
     }
 
-    private val services get() = (application as AlpineTermApp).services
+    internal val services get() = (application as AlpineTermApp).services
 
     /** Puts a secret (a password, a sign-in link) on the clipboard marked sensitive, so Android 13+ keeps it out of
      *  the clipboard preview and history. */
@@ -2996,7 +2853,7 @@ class MainActivity : Activity() {
         grantStorageButton.visibility = if (StorageAccess.isGranted(this)) View.GONE else View.VISIBLE
     }
 
-    private fun refreshStorageRow() {
+    internal fun refreshStorageRow() {
         // storageStatusText only exists once the Backup & Storage settings category has been
         // opened at least once (categories build their views lazily on first visit) — nothing
         // to refresh yet if it hasn't.
@@ -3192,7 +3049,7 @@ class MainActivity : Activity() {
      * [onFailed] fires (once) whenever this attempt ends without a tab — setup failure or
      * shell-start failure — alongside the usual Retry UI. Lets chained callers (session
      * resume) keep going instead of stalling silently on one bad tab. */
-    private fun addTab(initialLabel: String? = null, onStarted: (() -> Unit)? = null, onFailed: (() -> Unit)? = null) {
+    internal fun addTab(initialLabel: String? = null, onStarted: (() -> Unit)? = null, onFailed: (() -> Unit)? = null) {
         // Balanced by exactly one decrement wherever this particular attempt's flow actually
         // ends: startSessionNow()'s completion (success or failure) below, or showSetupFailure()
         // if ensureReady() itself fails first. Covers every path that can ever call addTab() — a
@@ -4324,7 +4181,7 @@ class MainActivity : Activity() {
 
     /** User-chosen backup destination (Downloads, SD card, cloud provider): survives uninstall,
      *  unlike the app-folder backups which Android deletes with the app. */
-    private fun backupAlpineToChosenFile() {
+    internal fun backupAlpineToChosenFile() {
         val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US).format(java.util.Date())
         val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
@@ -4335,7 +4192,7 @@ class MainActivity : Activity() {
             .onFailure { android.widget.Toast.makeText(this, "No file picker found", android.widget.Toast.LENGTH_LONG).show() }
     }
 
-    private fun restoreAlpineFromChosenFile() {
+    internal fun restoreAlpineFromChosenFile() {
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = "*/*"
@@ -4487,7 +4344,7 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun restoreAlpinePicker() {
+    internal fun restoreAlpinePicker() {
         val dirs = listOfNotNull(AlpineBackup.backupsDir(this), AlpineBackup.legacyBackupsDir(this)).distinct()
         val backups = dirs.flatMap { d -> d.listFiles { f -> f.name.endsWith(".tar.gz") }?.toList() ?: emptyList() }
             .sortedByDescending { it.lastModified() }
@@ -4503,7 +4360,7 @@ class MainActivity : Activity() {
             .show()
     }
 
-    private fun confirmRestore(backupFile: File) {
+    internal fun confirmRestore(backupFile: File) {
         com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
             .setTitle("Restore ${backupFile.name}?")
             .setMessage("This replaces the entire current Alpine installation. All open sessions will be closed. This can't be undone.")
@@ -4694,7 +4551,7 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun exportSettings() {
+    internal fun exportSettings() {
         val json = org.json.JSONObject().apply {
             put("theme", settingsStore.themeId)
             put("font_size_sp", settingsStore.fontSizeSp)
@@ -4719,7 +4576,7 @@ class MainActivity : Activity() {
             .onFailure { android.widget.Toast.makeText(this, "Export failed: ${it.message}", android.widget.Toast.LENGTH_LONG).show() }
     }
 
-    private fun importSettingsPicker() {
+    internal fun importSettingsPicker() {
         val dest = File(AlpineBackup.backupsDir(this), "alpineterm-settings.json")
         if (!dest.exists()) {
             android.widget.Toast.makeText(this, "No exported settings file found (${dest.absolutePath})", android.widget.Toast.LENGTH_LONG).show()

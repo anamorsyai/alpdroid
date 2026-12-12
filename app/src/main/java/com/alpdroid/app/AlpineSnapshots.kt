@@ -24,9 +24,28 @@ object AlpineSnapshots {
 
     fun create(root: File, destDir: File, stamp: String = stamp(), onEntry: (count: Int) -> Unit = {}): Snapshot {
         destDir.mkdirs()
-        val dest = File(destDir, "$PREFIX$stamp$SUFFIX")
+        val dest = freeFile(destDir, stamp)
         AlpineBackup.backup(root, dest, onEntry)
         return Snapshot(dest, dest.length(), dest.lastModified())
+    }
+
+    /**
+     * Where a snapshot stamped [stamp] goes: `snapshot-<stamp>.tar.gz`, or the first free `-2`, `-3`… name after it.
+     *
+     * The name carries whole seconds, so two snapshots taken in the same second used to land on the same file and the
+     * second one silently replaced the first — the rollback point someone thought they had was gone, with a single
+     * entry in the list to show for it. Creating one snapshot right after another (a risky change taken back to back,
+     * or a snapshot taken while a previous one is still finishing) is enough to hit it.
+     */
+    internal fun freeFile(destDir: File, stamp: String): File {
+        val first = File(destDir, "$PREFIX$stamp$SUFFIX")
+        if (!first.exists()) return first
+        var n = 2
+        while (true) {
+            val next = File(destDir, "$PREFIX$stamp-$n$SUFFIX")
+            if (!next.exists()) return next
+            n++
+        }
     }
 
     /** Newest first — the one someone is most likely to want back after a mistake. */

@@ -4090,7 +4090,7 @@ class MainActivity : Activity() {
         const val SSH_SERVER_PORT = 8022
         const val SSH_SERVICE_ID = "sshd"
         private const val NOTIFICATION_PERMISSION_REQUEST_CODE = 1001
-        private const val LOCATION_PERMISSION_REQUEST_CODE = 1002
+        internal const val LOCATION_PERMISSION_REQUEST_CODE = 1002
         private const val BACKUP_CREATE_REQUEST_CODE = 2001
         private const val RESTORE_OPEN_REQUEST_CODE = 2002
         private const val PLUGIN_IMPORT_REQUEST_CODE = 2003

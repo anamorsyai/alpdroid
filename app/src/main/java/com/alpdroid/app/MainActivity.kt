@@ -3780,6 +3780,7 @@ class MainActivity : Activity() {
             var lastUpdateMs = 0L
             OperationNotifications.progress(this, notifId, "Backing up Alpine", "Starting…")
             var cancelled = false
+            var failure: String? = null
             val ok = runCatching {
                 AlpineBackup.backup(root, partial, { count ->
                     val now = System.currentTimeMillis()
@@ -3788,7 +3789,9 @@ class MainActivity : Activity() {
                         OperationNotifications.progress(this, notifId, "Backing up Alpine", "$count files backed up…")
                     }
                 }, { backupCancelled.get() })
-            }.onFailure { if (it is java.util.concurrent.CancellationException) cancelled = true }.isSuccess && partial.renameTo(dest)
+            }.onFailure {
+                if (it is java.util.concurrent.CancellationException) cancelled = true else failure = it.message
+            }.isSuccess && partial.renameTo(dest)
             if (!ok) partial.delete()
             if (ok && auto) {
                 // Only counted as done once it really finished, so a failed or killed run retries at the next app start.
@@ -3796,18 +3799,21 @@ class MainActivity : Activity() {
                 destDir.listFiles { f -> f.name.startsWith("alpineterm-auto-") && f.name.endsWith(".tar.gz") }
                     ?.sortedByDescending { it.lastModified() }?.drop(keepLast)?.forEach { it.delete() }
             }
+            // The reason, when there is one, is shown rather than only "Backup failed": a backup that could not read
+            // a directory names it, so the screen says what to fix instead of leaving him to guess.
+            val failedText = failure?.let { "Backup failed: $it" } ?: "Backup failed"
             OperationNotifications.finish(
                 this,
                 notifId,
                 "Backing up Alpine",
-                if (ok) "Backup saved: ${dest.name}" else if (cancelled) "Backup cancelled" else "Backup failed",
+                if (ok) "Backup saved: ${dest.name}" else if (cancelled) "Backup cancelled" else failedText,
                 ok,
             )
             mainHandler.post {
                 backupCancelBtn?.visibility = View.GONE
                 android.widget.Toast.makeText(
                     this,
-                    if (ok) "Backup saved: ${dest.absolutePath}" else if (cancelled) "Backup cancelled" else "Backup failed",
+                    if (ok) "Backup saved: ${dest.absolutePath}" else if (cancelled) "Backup cancelled" else failedText,
                     android.widget.Toast.LENGTH_LONG,
                 ).show()
             }

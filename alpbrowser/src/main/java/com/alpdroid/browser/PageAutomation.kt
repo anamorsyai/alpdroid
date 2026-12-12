@@ -292,7 +292,7 @@ class PageAutomation(private val app: AlpBrowserApp) : PageControl {
         val hosts = if (domain != null) listOf(domain.removePrefix(".")) else {
             val fromTraffic = app.transactionStore.transactions.value.map { it.host }
             val fromTabs = app.browserWebViewHolder.tabs.mapNotNull { runCatching { java.net.URI(it.url).host }.getOrNull() }
-            (fromTraffic + fromTabs).distinct().take(200)
+            cookieHosts(fromTraffic, fromTabs)
         }
         val arr = org.json.JSONArray()
         val seen = HashSet<String>()
@@ -329,3 +329,14 @@ class PageAutomation(private val app: AlpBrowserApp) : PageControl {
         return JSONObject().put("ok", true).put("domain", host).put("name", cookie.name)
     }
 }
+
+/**
+ * The hosts `browserctl cookies` asks for when no domain is given: the open tabs first, then the hosts in History
+ * newest entry back, de-duplicated and capped at [cap].
+ *
+ * History holds transactions in the order they were recorded, so the old `(fromTraffic + fromTabs).distinct().take(200)`
+ * kept the OLDEST hosts. On a long capture session the page being looked at fell outside that window and its cookies
+ * were left out of the answer with nothing saying so; the list is now taken from the newest end.
+ */
+internal fun cookieHosts(historyHosts: List<String>, tabHosts: List<String>, cap: Int = 200): List<String> =
+    (tabHosts + historyHosts.asReversed()).filter { it.isNotBlank() }.distinct().take(cap)

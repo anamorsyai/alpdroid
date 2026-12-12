@@ -105,7 +105,13 @@ object AlpineBackup {
             onEntry(++count[0])
         }
         if (file.isDirectory && !Files.isSymbolicLink(file.toPath())) {
-            file.listFiles()?.forEach { addTree(writer, base, it, count, onEntry, isCancelled) }
+            // A directory that cannot be listed used to be skipped in silence: the backup finished, the archive was
+            // renamed into place, and every file under it was missing from a backup the user had no reason to doubt.
+            // Fail instead, naming the directory, so the screen they took the backup on says why and they can fix the
+            // permission and run it again. Nothing is left behind: backup() deletes its .part file on any failure.
+            val children = file.listFiles()
+                ?: throw IllegalStateException("could not read directory ${file.absolutePath} — nothing was backed up from it, so the backup was not written")
+            children.forEach { addTree(writer, base, it, count, onEntry, isCancelled) }
         }
     }
 

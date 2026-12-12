@@ -4216,7 +4216,7 @@ class MainActivity : Activity() {
 
     // --- Backup / restore & settings export/import ------------------------------------------
 
-    private fun backupAlpine() {
+    internal fun backupAlpine() {
         val root = AlpineRootfs.rootDir(this)
         val destDir = AlpineBackup.backupsDir(this)
         val app = application as AlpineTermApp

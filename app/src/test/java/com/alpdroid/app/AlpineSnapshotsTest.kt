@@ -104,6 +104,29 @@ class AlpineSnapshotsTest {
     }
 
     @Test
+    fun `a restore that fails part way leaves no staging directory behind`() {
+        val root = tempDir().resolve("rootfs")
+        write(File(root, "etc/hostname"), "alpine\n")
+        // An archive whose second entry escapes the destination: the restore throws after the first one is written,
+        // which used to leave the half-extracted rootfs.restoring sidecar sitting there for good.
+        val bad = File(tempDir(), "bad.tar.gz")
+        bad.outputStream().buffered().use { out ->
+            java.util.zip.GZIPOutputStream(out).use { gz ->
+                val w = AlpineBackup.UstarWriter(gz)
+                w.writeDirectory("etc")
+                w.writeFile("../../escape.txt", File(root, "etc/hostname"), 0b110100100)
+                w.finish()
+            }
+        }
+        val staging = File(root.parentFile, root.name + ".restoring")
+
+        assertTrue("the restore must fail on an entry that escapes the destination", runCatching { AlpineBackup.restore(bad, root) }.isFailure)
+
+        assertFalse("the half-extracted staging tree must not be left behind", staging.exists())
+        assertEquals("the live tree must be untouched", "alpine\n", File(root, "etc/hostname").readText())
+    }
+
+    @Test
     fun `list is newest first and prune keeps the newest`() {
         val root = tempDir().resolve("rootfs")
         val dir = tempDir().resolve("snapshots")

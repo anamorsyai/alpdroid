@@ -146,143 +146,153 @@ object AlpineBackup {
         // Directory times are applied after the whole archive is extracted, deepest first: writing a child updates
         // its parent's mtime, so setting a directory's time as its entry is read would be undone by the next entry.
         val dirTimes = mutableListOf<Pair<File, Long>>()
-        GZIPInputStream(src.buffered()).use { input ->
-            val header = ByteArray(512)
-            while (true) {
-                readFully(input, header)
-                if (header.all { it == 0.toByte() }) break
-                val headerName = ustarName(header)
-                val mode = header.readString(100, 8).trimEnd('\u0000', ' ').toIntOrNull(8) ?: 0
-                val type = header[156].toInt().toChar()
-                val headerLink = header.readString(157, 100).trimEnd('\u0000')
-                val size = header.readString(124, 12).trimEnd('\u0000', ' ').toLongOrNull(8) ?: 0L
-                // The entry's own modification time. Archives written before this was honoured carry the backup's
-                // timestamp in every entry, which is what a restore then applies — no worse than before, and every
-                // archive written from now on carries the real times.
-                val mtime = header.readString(136, 12).trimEnd('\u0000', ' ').toLongOrNull(8) ?: 0L
-                // Every entry's header, extended ones included: a damaged or malicious archive used
-                // to extract anyway, because only names, types and sizes were ever read from it.
-                verifyHeaderChecksum(header, headerName)
+        // A restore that fails part way through used to leave the half-extracted sidecar behind: on a real rootfs
+        // that is hundreds of megabytes of dead files nothing would ever remove, and the only thing that cleaned it
+        // up was the next restore's own deleteRecursivelyNoFollow at the top. Drop it as the failure happens; the
+        // live tree is untouched either way, and a swap failure below still keeps the finished extraction.
+        var extracted = false
+        try {
+            GZIPInputStream(src.buffered()).use { input ->
+                val header = ByteArray(512)
+                while (true) {
+                    readFully(input, header)
+                    if (header.all { it == 0.toByte() }) break
+                    val headerName = ustarName(header)
+                    val mode = header.readString(100, 8).trimEnd('\u0000', ' ').toIntOrNull(8) ?: 0
+                    val type = header[156].toInt().toChar()
+                    val headerLink = header.readString(157, 100).trimEnd('\u0000')
+                    val size = header.readString(124, 12).trimEnd('\u0000', ' ').toLongOrNull(8) ?: 0L
+                    // The entry's own modification time. Archives written before this was honoured carry the backup's
+                    // timestamp in every entry, which is what a restore then applies — no worse than before, and every
+                    // archive written from now on carries the real times.
+                    val mtime = header.readString(136, 12).trimEnd('\u0000', ' ').toLongOrNull(8) ?: 0L
+                    // Every entry's header, extended ones included: a damaged or malicious archive used
+                    // to extract anyway, because only names, types and sizes were ever read from it.
+                    verifyHeaderChecksum(header, headerName)
 
-                // Extended headers: a path or a symlink target that does not fit the fixed fields
-                // lives in the DATA of an entry just before the real one — POSIX pax ('x', what this
-                // app's own writer emits) or the GNU long-name forms ('L'/'K', what GNU tar writes).
-                // Reading only the fixed fields, as this did, restored such an entry under a
-                // truncated name, or as a symlink pointing at a truncated target, with nothing
-                // anywhere reporting it. 'g' is a pax global header: it carries nothing this needs,
-                // but its data still has to be consumed so the next header stays aligned.
-                if (type == 'x' || type == 'g' || type == 'L' || type == 'K') {
+                    // Extended headers: a path or a symlink target that does not fit the fixed fields
+                    // lives in the DATA of an entry just before the real one — POSIX pax ('x', what this
+                    // app's own writer emits) or the GNU long-name forms ('L'/'K', what GNU tar writes).
+                    // Reading only the fixed fields, as this did, restored such an entry under a
+                    // truncated name, or as a symlink pointing at a truncated target, with nothing
+                    // anywhere reporting it. 'g' is a pax global header: it carries nothing this needs,
+                    // but its data still has to be consumed so the next header stays aligned.
+                    if (type == 'x' || type == 'g' || type == 'L' || type == 'K') {
+                        if (++count > MAX_RESTORE_ENTRIES) throw IllegalStateException("archive has more than $MAX_RESTORE_ENTRIES entries")
+                        if (size < 0 || size > MAX_EXTENDED_HEADER_BYTES) throw IllegalStateException("unreasonable extended header")
+                        totalBytes += size
+                        if (totalBytes > MAX_RESTORE_BYTES) throw IllegalStateException("archive extracts more than ${MAX_RESTORE_BYTES / (1024 * 1024)} MB")
+                        val data = ByteArray(size.toInt())
+                        readFully(input, data)
+                        skipPadding(input, size)
+                        when (type) {
+                            'x' -> parsePaxRecords(data).forEach { (key, value) ->
+                                when (key) {
+                                    "path" -> pendingPath = value
+                                    "linkpath" -> pendingLink = value
+                                }
+                            }
+                            'L' -> pendingPath = String(data, Charsets.UTF_8).trimEnd('\u0000')
+                            'K' -> pendingLink = String(data, Charsets.UTF_8).trimEnd('\u0000')
+                        }
+                        onEntry(count)
+                        continue
+                    }
+                    val name = pendingPath ?: headerName
+                    val linkName = pendingLink ?: headerLink
+                    pendingPath = null
+                    pendingLink = null
+
+                    if (name.isEmpty()) { skipSized(input, size); skipPadding(input, size); continue }
+                    // Tar-bomb guard (same threat class as FileOps' zip caps): this reads any
+                    // user-picked .tar.gz, and the size field is attacker-controlled.
                     if (++count > MAX_RESTORE_ENTRIES) throw IllegalStateException("archive has more than $MAX_RESTORE_ENTRIES entries")
-                    if (size < 0 || size > MAX_EXTENDED_HEADER_BYTES) throw IllegalStateException("unreasonable extended header")
+                    if (count % 256 == 0 && isCancelled()) throw java.util.concurrent.CancellationException("restore cancelled")
                     totalBytes += size
                     if (totalBytes > MAX_RESTORE_BYTES) throw IllegalStateException("archive extracts more than ${MAX_RESTORE_BYTES / (1024 * 1024)} MB")
-                    val data = ByteArray(size.toInt())
-                    readFully(input, data)
-                    skipPadding(input, size)
+                    val dest = File(root, name)
+                    val destNormalized = dest.toPath().normalize()
+                    if (destNormalized != rootNormalized && !destNormalized.startsWith(rootNormalized)) {
+                        throw SecurityException("backup entry escapes destination: $name")
+                    }
+                    // Symlink-planted parents: entry 1 `m -> /sdcard` (absolute targets are
+                    // rebased inside, so allowed) followed by file `m/pwn` (lexically inside)
+                    // would otherwise write through `m` onto the host filesystem, since the
+                    // lexical check never looks at intermediate components. Symlink entries
+                    // themselves are included: `m/pwn -> ...` after `m -> /sdcard` would
+                    // otherwise create the link on the host filesystem.
+                    if ((type == '5' || type == '0' || type == '\u0000' || type == '2') && hasSymlinkParent(destNormalized, rootNormalized, verifiedDirs)) {
+                        throw SecurityException("backup entry runs through a symlink: $name")
+                    }
+
                     when (type) {
-                        'x' -> parsePaxRecords(data).forEach { (key, value) ->
-                            when (key) {
-                                "path" -> pendingPath = value
-                                "linkpath" -> pendingLink = value
+                        // 0xFFF (not 0b1111111111/0o1777) so setuid/setgid survive a restore too, not
+                        // just the sticky bit and permission bits — matching addTree()'s own mask above.
+                        '5' -> {
+                            // mkdirs() follows a pre-existing symlink at dest (planted by an earlier
+                            // entry) — never bless that as a verified clean dir, and never chmod
+                            // through it (Os.chmod follows links: it would chmod the host target).
+                            if (Files.isSymbolicLink(dest.toPath())) throw SecurityException("backup entry is a directory over a symlink: $name")
+                            dest.mkdirs()
+                            if (Files.isSymbolicLink(dest.toPath())) throw SecurityException("backup entry is a directory over a symlink: $name")
+                            verifiedDirs.add(destNormalized.toString())
+                            runCatching { Os.chmod(dest.absolutePath, mode and 0xFFF) }
+                            if (mtime > 0) dirTimes += dest to mtime
+                        }
+                        '0', '\u0000' -> {
+                            dest.parentFile?.mkdirs()
+                            // Never write through a symlink planted by an earlier entry: delete
+                            // first (mirrors the '2' branch) so bytes land at dest itself.
+                            // Planted targets are confined in-tree, so this is placement
+                            // integrity, not a host escape — still worth closing.
+                            if (Files.isSymbolicLink(dest.toPath())) dest.delete()
+                            dest.outputStream().use { out -> copySized(input, out, size) }
+                            skipPadding(input, size)
+                            // Nofollow: dest could have become a symlink between mkdirs and write.
+                            if (!Files.isSymbolicLink(dest.toPath())) {
+                                runCatching { Os.chmod(dest.absolutePath, mode and 0xFFF) }
+                                // The file's own time, so a restored tree keeps the times it was backed up with
+                                // (make, git, apk and find -newer all compare them). setLastModified follows a
+                                // symlink, hence the same nofollow guard as the chmod above.
+                                if (mtime > 0) runCatching { dest.setLastModified(mtime * 1000) }
                             }
                         }
-                        'L' -> pendingPath = String(data, Charsets.UTF_8).trimEnd('\u0000')
-                        'K' -> pendingLink = String(data, Charsets.UTF_8).trimEnd('\u0000')
+                        '2' -> {
+                            // The entry's own path was already checked above, but that says nothing
+                            // about where the symlink itself POINTS — a crafted archive could plant a
+                            // symlink whose path is safely inside destRoot but whose target is an
+                            // absolute path or a "../"-escaping relative one, reaching anywhere else
+                            // on the filesystem once something (proot, the file browser) follows it.
+                            // An absolute target means absolute *inside the guest rootfs* (that's what
+                            // every symlink in a real Alpine install already is — bin/sh -> /bin/busybox
+                            // — since proot fakes "/" to be destRoot once the guest is running), not
+                            // absolute on the host filesystem. Resolving it against the host's real "/"
+                            // made every restore of an actual Alpine backup fail here: none of its
+                            // absolute-target symlinks could ever resolve back under destRoot, so this
+                            // threw a SecurityException on the very first one, well after destRoot had
+                            // already been wiped by the deleteRecursivelyNoFollow() above. Same lexical
+                            // (not canonical) comparison as the entry-path check above, for the same
+                            // already-extracted-symlink reason.
+                            val resolvedTarget = if (linkName.startsWith("/")) File(root, linkName) else File(dest.parentFile, linkName)
+                            val resolvedNormalized = resolvedTarget.toPath().normalize()
+                            if (resolvedNormalized != rootNormalized && !resolvedNormalized.startsWith(rootNormalized)) {
+                                throw SecurityException("backup symlink target escapes destination: $name -> $linkName")
+                            }
+                            dest.parentFile?.mkdirs()
+                            dest.delete()
+                            Os.symlink(linkName, dest.absolutePath)
+                            // A path that was a verified real dir may now be a link — drop it and
+                            // everything beneath it from the cache so later entries re-check.
+                            verifiedDirs.removeAll { it == destNormalized.toString() || it.startsWith(destNormalized.toString() + "/") }
+                        }
+                        else -> throw IllegalStateException("unsupported backup entry type '$type': $name")
                     }
                     onEntry(count)
-                    continue
                 }
-                val name = pendingPath ?: headerName
-                val linkName = pendingLink ?: headerLink
-                pendingPath = null
-                pendingLink = null
-
-                if (name.isEmpty()) { skipSized(input, size); skipPadding(input, size); continue }
-                // Tar-bomb guard (same threat class as FileOps' zip caps): this reads any
-                // user-picked .tar.gz, and the size field is attacker-controlled.
-                if (++count > MAX_RESTORE_ENTRIES) throw IllegalStateException("archive has more than $MAX_RESTORE_ENTRIES entries")
-                if (count % 256 == 0 && isCancelled()) throw java.util.concurrent.CancellationException("restore cancelled")
-                totalBytes += size
-                if (totalBytes > MAX_RESTORE_BYTES) throw IllegalStateException("archive extracts more than ${MAX_RESTORE_BYTES / (1024 * 1024)} MB")
-                val dest = File(root, name)
-                val destNormalized = dest.toPath().normalize()
-                if (destNormalized != rootNormalized && !destNormalized.startsWith(rootNormalized)) {
-                    throw SecurityException("backup entry escapes destination: $name")
-                }
-                // Symlink-planted parents: entry 1 `m -> /sdcard` (absolute targets are
-                // rebased inside, so allowed) followed by file `m/pwn` (lexically inside)
-                // would otherwise write through `m` onto the host filesystem, since the
-                // lexical check never looks at intermediate components. Symlink entries
-                // themselves are included: `m/pwn -> ...` after `m -> /sdcard` would
-                // otherwise create the link on the host filesystem.
-                if ((type == '5' || type == '0' || type == '\u0000' || type == '2') && hasSymlinkParent(destNormalized, rootNormalized, verifiedDirs)) {
-                    throw SecurityException("backup entry runs through a symlink: $name")
-                }
-
-                when (type) {
-                    // 0xFFF (not 0b1111111111/0o1777) so setuid/setgid survive a restore too, not
-                    // just the sticky bit and permission bits — matching addTree()'s own mask above.
-                    '5' -> {
-                        // mkdirs() follows a pre-existing symlink at dest (planted by an earlier
-                        // entry) — never bless that as a verified clean dir, and never chmod
-                        // through it (Os.chmod follows links: it would chmod the host target).
-                        if (Files.isSymbolicLink(dest.toPath())) throw SecurityException("backup entry is a directory over a symlink: $name")
-                        dest.mkdirs()
-                        if (Files.isSymbolicLink(dest.toPath())) throw SecurityException("backup entry is a directory over a symlink: $name")
-                        verifiedDirs.add(destNormalized.toString())
-                        runCatching { Os.chmod(dest.absolutePath, mode and 0xFFF) }
-                        if (mtime > 0) dirTimes += dest to mtime
-                    }
-                    '0', '\u0000' -> {
-                        dest.parentFile?.mkdirs()
-                        // Never write through a symlink planted by an earlier entry: delete
-                        // first (mirrors the '2' branch) so bytes land at dest itself.
-                        // Planted targets are confined in-tree, so this is placement
-                        // integrity, not a host escape — still worth closing.
-                        if (Files.isSymbolicLink(dest.toPath())) dest.delete()
-                        dest.outputStream().use { out -> copySized(input, out, size) }
-                        skipPadding(input, size)
-                        // Nofollow: dest could have become a symlink between mkdirs and write.
-                        if (!Files.isSymbolicLink(dest.toPath())) {
-                            runCatching { Os.chmod(dest.absolutePath, mode and 0xFFF) }
-                            // The file's own time, so a restored tree keeps the times it was backed up with
-                            // (make, git, apk and find -newer all compare them). setLastModified follows a
-                            // symlink, hence the same nofollow guard as the chmod above.
-                            if (mtime > 0) runCatching { dest.setLastModified(mtime * 1000) }
-                        }
-                    }
-                    '2' -> {
-                        // The entry's own path was already checked above, but that says nothing
-                        // about where the symlink itself POINTS — a crafted archive could plant a
-                        // symlink whose path is safely inside destRoot but whose target is an
-                        // absolute path or a "../"-escaping relative one, reaching anywhere else
-                        // on the filesystem once something (proot, the file browser) follows it.
-                        // An absolute target means absolute *inside the guest rootfs* (that's what
-                        // every symlink in a real Alpine install already is — bin/sh -> /bin/busybox
-                        // — since proot fakes "/" to be destRoot once the guest is running), not
-                        // absolute on the host filesystem. Resolving it against the host's real "/"
-                        // made every restore of an actual Alpine backup fail here: none of its
-                        // absolute-target symlinks could ever resolve back under destRoot, so this
-                        // threw a SecurityException on the very first one, well after destRoot had
-                        // already been wiped by the deleteRecursivelyNoFollow() above. Same lexical
-                        // (not canonical) comparison as the entry-path check above, for the same
-                        // already-extracted-symlink reason.
-                        val resolvedTarget = if (linkName.startsWith("/")) File(root, linkName) else File(dest.parentFile, linkName)
-                        val resolvedNormalized = resolvedTarget.toPath().normalize()
-                        if (resolvedNormalized != rootNormalized && !resolvedNormalized.startsWith(rootNormalized)) {
-                            throw SecurityException("backup symlink target escapes destination: $name -> $linkName")
-                        }
-                        dest.parentFile?.mkdirs()
-                        dest.delete()
-                        Os.symlink(linkName, dest.absolutePath)
-                        // A path that was a verified real dir may now be a link — drop it and
-                        // everything beneath it from the cache so later entries re-check.
-                        verifiedDirs.removeAll { it == destNormalized.toString() || it.startsWith(destNormalized.toString() + "/") }
-                    }
-                    else -> throw IllegalStateException("unsupported backup entry type '$type': $name")
-                }
-                onEntry(count)
             }
+            extracted = true
+        } finally {
+            if (!extracted) runCatching { staging.deleteRecursivelyNoFollow() }
         }
         // Directory times last, deepest first, so no later entry can bump them. Symlinks are left alone: Java has no
         // portable way to set a link's own time without following it.

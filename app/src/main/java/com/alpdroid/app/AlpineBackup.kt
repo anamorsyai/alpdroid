@@ -132,16 +132,56 @@ object AlpineBackup {
         // declared name never depends on what's already been written.
         val rootNormalized = root.toPath().normalize()
         val verifiedDirs = mutableSetOf<String>()
+        // A path or link target too long for ustar's fixed fields arrives in the data of a
+        // preceding extended-header entry, not in the entry's own header.
+        var pendingPath: String? = null
+        var pendingLink: String? = null
         GZIPInputStream(src.buffered()).use { input ->
             val header = ByteArray(512)
             while (true) {
                 readFully(input, header)
                 if (header.all { it == 0.toByte() }) break
-                val name = ustarName(header)
+                val headerName = ustarName(header)
                 val mode = header.readString(100, 8).trimEnd('\u0000', ' ').toIntOrNull(8) ?: 0
                 val type = header[156].toInt().toChar()
-                val linkName = header.readString(157, 100).trimEnd('\u0000')
+                val headerLink = header.readString(157, 100).trimEnd('\u0000')
                 val size = header.readString(124, 12).trimEnd('\u0000', ' ').toLongOrNull(8) ?: 0L
+                // Every entry's header, extended ones included: a damaged or malicious archive used
+                // to extract anyway, because only names, types and sizes were ever read from it.
+                verifyHeaderChecksum(header, headerName)
+
+                // Extended headers: a path or a symlink target that does not fit the fixed fields
+                // lives in the DATA of an entry just before the real one — POSIX pax ('x', what this
+                // app's own writer emits) or the GNU long-name forms ('L'/'K', what GNU tar writes).
+                // Reading only the fixed fields, as this did, restored such an entry under a
+                // truncated name, or as a symlink pointing at a truncated target, with nothing
+                // anywhere reporting it. 'g' is a pax global header: it carries nothing this needs,
+                // but its data still has to be consumed so the next header stays aligned.
+                if (type == 'x' || type == 'g' || type == 'L' || type == 'K') {
+                    if (++count > MAX_RESTORE_ENTRIES) throw IllegalStateException("archive has more than $MAX_RESTORE_ENTRIES entries")
+                    if (size < 0 || size > MAX_EXTENDED_HEADER_BYTES) throw IllegalStateException("unreasonable extended header")
+                    totalBytes += size
+                    if (totalBytes > MAX_RESTORE_BYTES) throw IllegalStateException("archive extracts more than ${MAX_RESTORE_BYTES / (1024 * 1024)} MB")
+                    val data = ByteArray(size.toInt())
+                    readFully(input, data)
+                    skipPadding(input, size)
+                    when (type) {
+                        'x' -> parsePaxRecords(data).forEach { (key, value) ->
+                            when (key) {
+                                "path" -> pendingPath = value
+                                "linkpath" -> pendingLink = value
+                            }
+                        }
+                        'L' -> pendingPath = String(data, Charsets.UTF_8).trimEnd('\u0000')
+                        'K' -> pendingLink = String(data, Charsets.UTF_8).trimEnd('\u0000')
+                    }
+                    onEntry(count)
+                    continue
+                }
+                val name = pendingPath ?: headerName
+                val linkName = pendingLink ?: headerLink
+                pendingPath = null
+                pendingLink = null
 
                 if (name.isEmpty()) { skipSized(input, size); skipPadding(input, size); continue }
                 // Tar-bomb guard (same threat class as FileOps' zip caps): this reads any
@@ -245,6 +285,56 @@ object AlpineBackup {
     private const val MAX_RESTORE_ENTRIES = 500_000
     private const val MAX_RESTORE_BYTES = 8L * 1024 * 1024 * 1024
 
+    /** A pax/GNU extended header holds one path or link target; anything near this is not one. */
+    private const val MAX_EXTENDED_HEADER_BYTES = 1L * 1024 * 1024
+
+    /**
+     * Checks a 512-byte ustar header against the checksum stored in it, accepting both conventions
+     * found in the wild: the unsigned byte sum POSIX specifies (what this app's own writer produces)
+     * and the signed-byte sum older writers used, where a byte >= 0x80 counts as negative. A header
+     * that matches neither is corrupt, and the archive is refused rather than extracted.
+     */
+    private fun verifyHeaderChecksum(header: ByteArray, name: String) {
+        val stored = String(header, 148, 8, Charsets.US_ASCII).trim('\u0000', ' ').toLongOrNull(8)
+            ?: throw IllegalStateException("backup header has no readable checksum: $name")
+        var unsigned = 0L
+        var signed = 0L
+        for (i in header.indices) {
+            if (i in 148..155) {
+                unsigned += ' '.code
+                signed += ' '.code
+            } else {
+                unsigned += header[i].toInt() and 0xFF
+                signed += header[i].toInt() // sign-extended: what the old convention summed
+            }
+        }
+        if (stored != unsigned && stored != signed) {
+            throw IllegalStateException("backup header checksum mismatch: $name")
+        }
+    }
+
+    /**
+     * The records of a pax extended header, each written as `"<length> <key>=<value>\n"` where
+     * `<length>` counts its own digits, the space and the newline. Unknown keys are kept; the
+     * caller only reads the two it understands.
+     */
+    private fun parsePaxRecords(data: ByteArray): Map<String, String> {
+        val records = HashMap<String, String>()
+        var i = 0
+        while (i < data.size) {
+            var j = i
+            while (j < data.size && data[j] != ' '.code.toByte()) j++
+            if (j >= data.size) break
+            val length = String(data, i, j - i, Charsets.US_ASCII).toIntOrNull() ?: break
+            if (length <= 0 || i + length > data.size || i + length <= j) break
+            val body = String(data, j + 1, i + length - j - 1, Charsets.UTF_8)
+            val eq = body.indexOf('=')
+            if (eq > 0) records[body.substring(0, eq)] = body.substring(eq + 1).trimEnd('\n')
+            i += length
+        }
+        return records
+    }
+
     /**
      * True when any component of [path] below [root] is a symlink (NOFOLLOW — what is
      * actually on disk right now, not where links resolve). [verified] caches directories
@@ -324,9 +414,10 @@ object AlpineBackup {
         return String(this, offset, end - offset, Charsets.UTF_8)
     }
 
-    /** Minimal POSIX ustar writer: directories, regular files, symlinks — the same subset
-     *  [AlpineRootfs]'s reader supports, since everything this ever writes is either an Alpine
-     *  rootfs (which is only ever those three types) or read back by [restore] above. */
+    /** Minimal POSIX ustar writer: directories, regular files, symlinks, plus a pax extended
+     *  header for the rare entry whose path or link target does not fit ustar's fixed fields.
+     *  Everything it writes is read back by [restore] above; [AlpineRootfs]'s own reader only
+     *  ever reads Alpine's tarball, which is plain ustar. */
     internal class UstarWriter(private val out: OutputStream) {
         fun writeDirectory(name: String, mode: Int = 0b111101101) = writeHeader(name, '5', 0, mode, "")
 
@@ -374,10 +465,38 @@ object AlpineBackup {
         }
 
         private fun writeHeader(name: String, type: Char, size: Long, mode: Int, linkName: String) {
+            // ustar's fields are fixed-width: 100 bytes for a name, 100 for a symlink target, and a
+            // prefix(155)+name(100) split that only reaches 256 in total. Anything that does not fit
+            // goes into a POSIX pax extended header written just before this entry. The old behaviour
+            // truncated the field instead, which silently produced an archive that restored a file
+            // under a wrong (shorter) name, or a symlink pointing at a truncated path — nothing in
+            // the archive, and nothing in restore, ever reported it. Names over 100 bytes but under
+            // 256 still split across prefix+name, as before, so those archives stay readable by a
+            // plain ustar reader.
+            var prefix = ""
+            var shortName = name
+            var shortLink = linkName
+            var paxPath: String? = null
+            var paxLink: String? = null
+            if (utf8Length(name) > 100) {
+                val split = splitName(name)
+                if (split == null) {
+                    paxPath = name
+                } else {
+                    prefix = split.first
+                    shortName = split.second
+                }
+            }
+            if (utf8Length(linkName) > 100) {
+                paxLink = linkName
+                shortLink = ""
+            }
+            if (paxPath != null || paxLink != null) writePaxHeader(name, paxPath, paxLink)
+            writeRawHeader(prefix, truncateUtf8(shortName, 100), type, size, mode, truncateUtf8(shortLink, 100))
+        }
+
+        private fun writeRawHeader(prefix: String, shortName: String, type: Char, size: Long, mode: Int, linkName: String) {
             val header = ByteArray(512)
-            // Names over 100 bytes split across prefix(155)+name(100), same as GNU/POSIX tar —
-            // needed once anything installed into the rootfs (node_modules, etc.) nests deep.
-            val (prefix, shortName) = splitName(name)
             writeString(header, 0, 100, shortName)
             writeOctal(header, 100, 8, mode.toLong())
             writeOctal(header, 108, 8, 0) // uid
@@ -406,24 +525,63 @@ object AlpineBackup {
             out.write(header)
         }
 
-        private fun splitName(name: String): Pair<String, String> {
-            if (name.length <= 100) return "" to name
-            // A valid ustar split needs a slash whose position leaves the trailing "name" field
-            // (rejoined with a "/" separator, by ustarName()) at most 100 bytes AND the leading
-            // "prefix" field at most 155 — namePart is name.substring(slash+1), length
-            // name.length-slash-1, so slash must be >= name.length-101; prefixPart is
-            // name.substring(0, slash), length slash, so slash must be <= 155.
-            val earliestSlash = name.length - 101
-            val latestSlash = minOf(155, name.length - 2)
-            val slash = if (latestSlash >= 0) name.lastIndexOf('/', latestSlash) else -1
-            if (slash < earliestSlash) {
-                // No slash lands in the window ustar can represent at all (one path component
-                // alone longer than 100 bytes) — truncate rather than corrupt the whole archive.
-                return "" to name.takeLast(100)
+        /** Splits [name] across ustar's prefix(155)+name(100) fields, or null when it cannot be represented. */
+        private fun splitName(name: String): Pair<String, String>? {
+            // Byte offsets, not char offsets: the fields are byte-sized, and a name of 60 Arabic
+            // characters is 120 bytes. The old char-based split wrote 100 bytes of it anyway,
+            // cutting a multi-byte character in half and producing a name nothing could match.
+            val bytes = name.toByteArray(Charsets.UTF_8)
+            if (bytes.size <= 100) return "" to name
+            // A valid split needs a slash with at most 155 bytes before it and at most 100 after,
+            // so a name longer than 256 bytes has no valid split at all.
+            val earliest = (bytes.size - 101).coerceAtLeast(0)
+            val latest = minOf(155, bytes.size - 2)
+            if (latest < earliest) return null
+            var slash = -1
+            for (i in latest downTo earliest) {
+                if (bytes[i] == '/'.code.toByte()) { slash = i; break }
             }
-            val prefixPart = name.substring(0, slash)
-            val namePart = name.substring(slash + 1)
-            return prefixPart to namePart
+            if (slash < 0) return null
+            return String(bytes, 0, slash, Charsets.UTF_8) to String(bytes, slash + 1, bytes.size - slash - 1, Charsets.UTF_8)
+        }
+
+        /**
+         * A POSIX pax extended header ("typeflag x") carrying the full path and/or link target for
+         * the entry that follows it, for the cases ustar's fixed fields cannot hold.
+         */
+        private fun writePaxHeader(entryName: String, path: String?, linkPath: String?) {
+            val records = StringBuilder()
+            if (path != null) records.append(paxRecord("path", path))
+            if (linkPath != null) records.append(paxRecord("linkpath", linkPath))
+            val data = records.toString().toByteArray(Charsets.UTF_8)
+            val base = entryName.substringAfterLast('/')
+            val paxName = "PaxHeaders.0/" + truncateUtf8(base, 80).ifEmpty { "entry" }
+            writeRawHeader("", paxName, 'x', data.size.toLong(), 0b110100100, "")
+            out.write(data)
+            padTo512(data.size.toLong())
+        }
+
+        /** One pax record: `"<length> <key>=<value>\n"`, where <length> counts its own digits. */
+        private fun paxRecord(key: String, value: String): String {
+            val body = " $key=$value\n".toByteArray(Charsets.UTF_8)
+            var length = body.size + 2
+            while (true) {
+                val total = length.toString().length + body.size
+                if (total == length) break
+                length = total
+            }
+            return length.toString() + String(body, Charsets.UTF_8)
+        }
+
+        private fun utf8Length(value: String): Int = value.toByteArray(Charsets.UTF_8).size
+
+        /** [value] cut to at most [maxBytes] bytes without splitting a multi-byte character. */
+        private fun truncateUtf8(value: String, maxBytes: Int): String {
+            val bytes = value.toByteArray(Charsets.UTF_8)
+            if (bytes.size <= maxBytes) return value
+            var end = maxBytes
+            while (end > 0 && (bytes[end].toInt() and 0xC0) == 0x80) end--
+            return String(bytes, 0, end, Charsets.UTF_8)
         }
 
         private fun writeString(buf: ByteArray, offset: Int, maxLen: Int, value: String) {

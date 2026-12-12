@@ -576,7 +576,7 @@ class MainActivity : Activity() {
             SettingsCategory("Packages & Toolchains", "Install tools, search Alpine's package index", R.drawable.ic_download, { buildPackagesCategory(it) }),
             SettingsCategory("Backup & Storage", "Backup/restore Alpine, shared storage, reinstall", R.drawable.ic_backup, { buildBackupCategory(it) }),
             SettingsCategory("Network & SSH", "SSH, DNS, mirrors, local web preview", R.drawable.ic_wifi, { buildNetworkCategory(it) }),
-            SettingsCategory("Agent access & GitHub", "Let terminal agents control the app; sign in to GitHub", R.drawable.ic_link, ::buildAgentCategory),
+            SettingsCategory("Agent access & GitHub", "Let terminal agents control the app; sign in to GitHub", R.drawable.ic_link, { buildAgentCategory(it) }),
             SettingsCategory("Plugins", "Custom panels: fields, buttons and scripts you or an agent add", R.drawable.ic_star, ::buildPluginsCategory),
             SettingsCategory("Devices", "SD cards, USB drives & devices, network adapters, Wi-Fi", R.drawable.ic_folder, ::buildDevicesCategory),
             SettingsCategory("About", "Version", R.drawable.ic_info, { buildAboutCategory(it) }),
@@ -1118,7 +1118,7 @@ class MainActivity : Activity() {
 
     // --- Agent access (local control API), GitHub sign-in, opencode web server ---------------
 
-    private val agentBridge get() = (application as AlpineTermApp).agentBridge
+    internal val agentBridge get() = (application as AlpineTermApp).agentBridge
 
     private val agentHost = object : AgentBridge.Host {
         override fun <T> onMain(block: () -> T): T {
@@ -1247,7 +1247,7 @@ class MainActivity : Activity() {
         terminalView.invalidate()
     }
 
-    private fun syncAgentBridge() {
+    internal fun syncAgentBridge() {
         if (settingsStore.agentAccessEnabled) agentBridge.start(AlpineSession.BRIDGE_PORT, settingsStore.agentToken) else agentBridge.stop()
         val root = AlpineRootfs.rootDir(this)
         if (root.isDirectory) (application as AlpineTermApp).backgroundExecutor.execute { AlpineSession.writeAgentFiles(this, root) }
@@ -1257,114 +1257,14 @@ class MainActivity : Activity() {
     @Volatile private var githubCancelled = false
 
     /** AlpDroidx27s own OAuth App ID (res/values/github.xml); the user-pasted one is only a fallback while that's blank. */
-    private fun githubClientId(): String = getString(R.string.github_client_id).trim().ifBlank { settingsStore.githubClientId }
-    private fun hasBuiltInGithubClient() = getString(R.string.github_client_id).isNotBlank()
+    internal fun githubClientId(): String = getString(R.string.github_client_id).trim().ifBlank { settingsStore.githubClientId }
+    internal fun hasBuiltInGithubClient() = getString(R.string.github_client_id).isNotBlank()
 
-    private fun buildAgentCategory(panel: LinearLayout) { fillAgent(panel) }
 
-    private fun fillAgent(panel: LinearLayout) {
-        panel.removeAllViews()
-        panel.addView(sectionLabel("Agent access (local control API)"))
-        panel.addView(
-            MaterialSwitch(this).apply {
-                text = "Let programs in the terminal control AlpDroid"
-                setTextColor(0xFFD4D4D4.toInt())
-                isChecked = settingsStore.agentAccessEnabled
-                setOnCheckedChangeListener { _, checked ->
-                    settingsStore.agentAccessEnabled = checked
-                    syncAgentBridge()
-                }
-            },
-        )
-        panel.addView(devNote("Off by default. When on, programs in the terminal can use `alpctl` to control the app — anything running there, including installed packages, gets that power: tabs, screen content, clipboard, browser, and your GitHub token if enabled. Only switch on for sessions you trust."))
-        panel.addView(guideLink("Agent access"))
-        panel.addView(
-            MaterialSwitch(this).apply {
-                text = "Tell coding agents about AlpDroid (AGENTS.md note)"
-                setTextColor(0xFFD4D4D4.toInt())
-                isChecked = settingsStore.agentContextFiles
-                setOnCheckedChangeListener { _, checked ->
-                    settingsStore.agentContextFiles = checked
-                    val root = AlpineRootfs.rootDir(this@MainActivity)
-                    if (root.isDirectory) (application as AlpineTermApp).backgroundExecutor.execute {
-                        AgentContext.sync(root, AgentContext.appVersion(this@MainActivity), settingsStore.agentAccessEnabled, checked, settingsStore.agentBrowserAware)
-                    }
-                }
-            },
-        )
-        panel.addView(
-            MaterialSwitch(this).apply {
-                text = "Let agents use AlpBrowser (browserctl)"
-                setTextColor(0xFFD4D4D4.toInt())
-                isChecked = settingsStore.agentBrowserAware
-                setOnCheckedChangeListener { _, checked ->
-                    settingsStore.agentBrowserAware = checked
-                    val root = AlpineRootfs.rootDir(this@MainActivity)
-                    if (root.isDirectory) (application as AlpineTermApp).backgroundExecutor.execute {
-                        // One pass does both halves: sync rewrites (or strips the browser section from) the
-                        // agent note, and writeAgentFiles installs or removes browserctl + its env file.
-                        AlpineSession.writeAgentFiles(this@MainActivity, root)
-                    }
-                }
-            },
-        )
-        panel.addView(devNote("On by default: agents are told a browser exists and get the `browserctl` command to drive it. Switch off to hide AlpBrowser completely: the AGENTS.md note loses its browser section, `browserctl` and its token file are removed from the terminal, and agents only find the browser if you tell them yourself."))
-        panel.addView(pillButton().apply { text = "Copy access token"; setOnClickListener {
-            val clip = android.content.ClipData.newPlainText("token", settingsStore.agentToken)
-            // A long-lived bearer token on the system clipboard is readable by any app —
-            // mark it sensitive (API 33+) so the system hides it from clipboard history.
-            if (android.os.Build.VERSION.SDK_INT >= 33) {
-                clip.description.extras = android.os.PersistableBundle().apply {
-                    putBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE, true)
-                }
-            }
-            (getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(clip)
-            android.widget.Toast.makeText(this@MainActivity, "Token copied", android.widget.Toast.LENGTH_SHORT).show()
-        } })
-        panel.addView(pillButton().apply { text = "Regenerate token (locks out old ones)"; setOnClickListener {
-            val t = settingsStore.regenerateAgentToken()
-            agentBridge.updateToken(t)
-            syncAgentBridge()
-            android.widget.Toast.makeText(this@MainActivity, "New token issued", android.widget.Toast.LENGTH_SHORT).show()
-        } })
 
-        panel.addView(sectionLabel("GitHub"))
-        panel.addView(guideLink("GitHub sign-in"))
-        val login = GitHubAuth.login(this)
-        val signedIn = GitHubAuth.token(this) != null
-        panel.addView(devNote(if (signedIn) "Signed in as ${login ?: "(unknown)"}. Token is stored encrypted in the Android Keystore." else (if (hasBuiltInGithubClient()) "Not signed in. Tap the button — GitHub opens in your browser and asks you to authorize." else "Not signed in. This build has no GitHub OAuth App built in yet, so paste one's Client ID below (see the guide). Once one is built in, sign-in is a single tap.")))
-        if (!signedIn) {
-            val input = if (hasBuiltInGithubClient()) null else android.widget.EditText(this).apply {
-                hint = "OAuth App Client ID (Ov23li…)"
-                setText(settingsStore.githubClientId)
-                setTextColor(0xFFD4D4D4.toInt())
-                setHintTextColor(0xFF5A6270.toInt())
-                isSingleLine = true
-            }
-            input?.let { panel.addView(it) }
-            panel.addView(pillButton().apply { text = "Sign in with GitHub"; setOnClickListener {
-                input?.let { settingsStore.githubClientId = it.text.toString() }
-                startGithubSignIn(panel)
-            } })
-        } else {
-            panel.addView(
-                MaterialSwitch(this).apply {
-                    text = "Let agents use my GitHub token (git push/pull, gh)"
-                    setTextColor(0xFFD4D4D4.toInt())
-                    isChecked = settingsStore.agentGithubToken
-                    setOnCheckedChangeListener { _, checked -> settingsStore.agentGithubToken = checked }
-                },
-            )
-            panel.addView(devNote("With this on (and Agent access on), git in the terminal signs in to github.com automatically."))
-            panel.addView(pillButton().apply { text = "Sign out"; setOnClickListener {
-                GitHubAuth.signOut(this@MainActivity)
-                settingsStore.agentGithubToken = false
-                fillAgent(panel)
-            } })
-        }
-    }
 
-    private fun startGithubSignIn(panel: LinearLayout) {
+
+    internal fun startGithubSignIn(panel: LinearLayout) {
         val clientId = githubClientId()
         if (clientId.isBlank()) { android.widget.Toast.makeText(this, "Enter the Client ID first", android.widget.Toast.LENGTH_SHORT).show(); return }
         githubCancelled = false

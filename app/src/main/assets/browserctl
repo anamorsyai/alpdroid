@@ -1,8 +1,9 @@
 #!/bin/sh
 # browserctl — drive AlpBrowser from the AlpDroid agent's Alpine shell (control API on 127.0.0.1, reachable from proot).
-# AlpDroid installs this. No token is needed on this phone (AlpBrowser's "Open local access", on by default); if that is
-# switched off, AlpDroid provides the token automatically. Just run `browserctl ping`; if it cannot connect, open the
-# AlpBrowser app once, then start a new shell (or retry).
+# AlpDroid installs this, with the control token in /etc/alpdroid/alpbrowser.env (refreshed on every session
+# start). AlpBrowser's "Open local access" only covers `ping` and `ca`: everything that reads captured traffic or
+# drives the page needs the token, because any app on the phone can reach 127.0.0.1. If `browserctl ping` cannot
+# connect, open the AlpBrowser app once, then start a new shell (or retry).
 #
 # General:   ping | ca | trust | mode [bugbounty|webdev] | clear [cookies|cache|storage|all]
 # Page:      navigate <url> [--wait] [--state load|domcontentloaded|networkidle] [--timeout ms]

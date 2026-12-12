@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_title">الإعدادات</string>
+    <string name="settings_cat_guide_title">الدليل</string>
+    <string name="settings_cat_guide_subtitle">كيف يعمل كل شيء — اقرأ هذا أولاً</string>
+    <string name="settings_cat_display_title">العرض والمظهر</string>
+    <string name="settings_cat_display_subtitle">المظهر والخط والتراكيب وصف المفاتيح الإضافية</string>
+    <string name="settings_cat_sessions_title">الجلسات والخلفية</string>
+    <string name="settings_cat_sessions_subtitle">البقاء في الخلفية والبطارية والتنبيه</string>
+    <string name="settings_cat_packages_title">الحزم والأدوات</string>
+    <string name="settings_cat_packages_subtitle">ثبّت الأدوات وابحث في فهرس حزم Alpine</string>
+    <string name="settings_cat_backup_title">النسخ الاحتياطي والتخزين</string>
+    <string name="settings_cat_backup_subtitle">نسخ/استعادة Alpine والتخزين المشترك وإعادة التثبيت</string>
+    <string name="settings_cat_network_title">الشبكة وSSH</string>
+    <string name="settings_cat_network_subtitle">SSH وDNS والمرايا ومعاينة الويب المحلية</string>
+    <string name="settings_cat_agent_title">وصول الوكلاء وGitHub</string>
+    <string name="settings_cat_agent_subtitle">اسمح لوكلاء الطرفية بالتحكم في التطبيق؛ سجّل الدخول إلى GitHub</string>
+    <string name="settings_cat_plugins_title">الإضافات</string>
+    <string name="settings_cat_plugins_subtitle">لوحات مخصصة: حقول وأزرار وسكربتات تضيفها أنت أو وكيل</string>
+    <string name="settings_cat_devices_title">الأجهزة</string>
+    <string name="settings_cat_devices_subtitle">بطاقات SD وأقراص USB والأجهزة ومحوّلات الشبكة وWi-Fi</string>
+    <string name="settings_cat_about_title">حول</string>
+    <string name="settings_cat_about_subtitle">الإصدار</string>
+</resources>

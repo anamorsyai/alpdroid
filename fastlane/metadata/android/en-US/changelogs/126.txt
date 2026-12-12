@@ -1,0 +1,1 @@
+Settings screens are now one file per category, settings text is translatable with an Arabic translation, Alpine snapshots can be taken and restored from Backup & Storage, and a session can be recorded to a .cast file for replay.

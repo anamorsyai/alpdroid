@@ -578,7 +578,7 @@ class MainActivity : Activity() {
             SettingsCategory("Network & SSH", "SSH, DNS, mirrors, local web preview", R.drawable.ic_wifi, { buildNetworkCategory(it) }),
             SettingsCategory("Agent access & GitHub", "Let terminal agents control the app; sign in to GitHub", R.drawable.ic_link, { buildAgentCategory(it) }),
             SettingsCategory("Plugins", "Custom panels: fields, buttons and scripts you or an agent add", R.drawable.ic_star, { buildPluginsCategory(it) }),
-            SettingsCategory("Devices", "SD cards, USB drives & devices, network adapters, Wi-Fi", R.drawable.ic_folder, { buildDevicesCategory(it) }),
+            SettingsCategory("Devices", "SD cards, USB drives & devices, network adapters, Wi-Fi", R.drawable.ic_folder, ::buildDevicesCategory),
             SettingsCategory("About", "Version", R.drawable.ic_info, { buildAboutCategory(it) }),
         )
     }
@@ -1694,6 +1694,10 @@ class MainActivity : Activity() {
     /** Snapshot of everything the Devices screen shows — collected off the main thread
      *  (Wi-Fi scans, sysfs reads, storage stats), rendered on it. Views can't cross threads,
      *  so only plain data travels between the two halves. */
+
+    internal var devicesTicket = 0
+
+
 
 
     internal var updateStatusText: TextView? = null

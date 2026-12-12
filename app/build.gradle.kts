@@ -33,8 +33,8 @@ android {
         applicationId = "com.alpdroid.app"
         minSdk = 24
         targetSdk = 36
-        versionCode = 126
-        versionName = "1.8.1"
+        versionCode = 127
+        versionName = "1.8.2"
 
         ndk {
             // Keep in sync with fetch_proot.py's ANDROID_ABI_TO_TERMUX_ARCH — no point building

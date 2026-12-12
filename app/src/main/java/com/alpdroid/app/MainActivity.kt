@@ -578,7 +578,7 @@ class MainActivity : Activity() {
             SettingsCategory("Network & SSH", "SSH, DNS, mirrors, local web preview", R.drawable.ic_wifi, { buildNetworkCategory(it) }),
             SettingsCategory("Agent access & GitHub", "Let terminal agents control the app; sign in to GitHub", R.drawable.ic_link, { buildAgentCategory(it) }),
             SettingsCategory("Plugins", "Custom panels: fields, buttons and scripts you or an agent add", R.drawable.ic_star, { buildPluginsCategory(it) }),
-            SettingsCategory("Devices", "SD cards, USB drives & devices, network adapters, Wi-Fi", R.drawable.ic_folder, ::buildDevicesCategory),
+            SettingsCategory("Devices", "SD cards, USB drives & devices, network adapters, Wi-Fi", R.drawable.ic_folder, { buildDevicesCategory(it) }),
             SettingsCategory("About", "Version", R.drawable.ic_info, { buildAboutCategory(it) }),
         )
     }
@@ -1570,7 +1570,7 @@ class MainActivity : Activity() {
 
     // --- Devices: drives, USB, network interfaces, Wi-Fi -------------------------------------
 
-    private var devicesPanel: LinearLayout? = null
+    internal var devicesPanel: LinearLayout? = null
 
     private val deviceEventReceiver = object : android.content.BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -1603,10 +1603,6 @@ class MainActivity : Activity() {
         ContextCompat.registerReceiver(this, deviceEventReceiver, usb, ContextCompat.RECEIVER_NOT_EXPORTED)
     }
 
-    private fun buildDevicesCategory(panel: LinearLayout) {
-        devicesPanel = panel
-        fillDevices(panel, rescan = true)
-    }
 
 
     private fun cardBg(): GradientDrawable = GradientDrawable().apply {
@@ -1712,40 +1708,10 @@ class MainActivity : Activity() {
         val wifi: List<DeviceInfo.Wifi>,
     )
 
-    private var devicesTicket = 0
+    internal var devicesTicket = 0
 
-    private fun fillDevices(panel: LinearLayout, rescan: Boolean = false) {
-        panel.removeAllViews()
-        panel.addView(pillButton().apply { text = "Refresh"; setOnClickListener { fillDevices(panel, rescan = true) } })
-        panel.addView(guideLink("Devices"))
-        panel.addView(devNote("Scanning hardware…"))
-        val ticket = ++devicesTicket
-        val appCtx = applicationContext
-        (application as AlpineTermApp).backgroundExecutor.execute {
-            val drives = runCatching { DeviceInfo.removableDrives(appCtx) }.getOrDefault(emptyList())
-            val data = DevicesData(
-                summary = DeviceInfo.deviceSummary(appCtx),
-                net = DeviceInfo.activeNetwork(appCtx),
-                link = DeviceInfo.wifiLink(appCtx),
-                ifaces = DeviceInfo.interfaces(),
-                drives = drives,
-                guestPaths = DeviceInfo.guestPaths(drives),
-                storageGranted = StorageAccess.isGranted(appCtx),
-                usb = DeviceInfo.usbDevices(appCtx),
-                hasLocation = DeviceInfo.hasLocationPermission(this@MainActivity),
-                locationEnabled = DeviceInfo.locationEnabled(appCtx),
-                wifi = if (DeviceInfo.hasLocationPermission(this@MainActivity)) DeviceInfo.wifiScan(appCtx, rescan) else emptyList(),
-            )
-            mainHandler.post {
-                // The panel may have been rebuilt (another Refresh, category switch) while the
-                // scan was in flight — never render into a panel that isn't current anymore.
-                if (isFinishing || isDestroyed || devicesPanel !== panel || ticket != devicesTicket) return@post
-                renderDevices(panel, data)
-            }
-        }
-    }
 
-    private fun renderDevices(panel: LinearLayout, data: DevicesData) {
+    internal fun renderDevices(panel: LinearLayout, data: DevicesData) {
         panel.removeAllViews()
         val ok = 0xFF3ED0B8.toInt()
         val warn = 0xFFE5A94B.toInt()

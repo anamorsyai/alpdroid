@@ -22,6 +22,9 @@
 # History:   history [host] [--host h] [--method M] [--status N] [--since ISO] [--limit n] [--page n] [--compact] | get <id>
 #            save <id> --dir <dir> | save <id> --out <file>      raw request/response with decoded bodies, saved to disk
 #            har [--out file] [history filters]                  all captured traffic as HAR 1.2
+#            Everything written to disk (save, har, shot) is chmod 600: captured traffic carries cookies and
+#            Authorization headers, and /sdcard is shared with every app on the phone, so the shell's default
+#            umask made evidence world-readable.
 # Bug bounty: scope [<pattern> ...] | intercept on [hostFilter] [--responses] [--all-assets] | intercept off | pending | resolve <holdId> [forward|drop]
 #             resolve <holdId> edit [--method M] [--target PATH] [--status N] [--header 'Name: v']... [--body TEXT]
 #             rule add <REQ_HEADER|REQ_BODY|RES_HEADER|RES_BODY> <find> <replace> [host] | rules | rule del <id>
@@ -341,6 +344,7 @@ case "$1" in
              q="format=$fmt"; [ -n "$TABID" ] && q="$q&tab=$TABID"; [ -n "$GROUPN" ] && q="$q&group=$GROUPN"; [ -n "$SEL" ] && q="$q&selector=$(urlenc "$SEL")"; [ "$FULL" = 1 ] && q="$q&fullPage=1"
              wget -qO "$target" --header "$H" "$BASE/shot?$q" 2>"$ERRF"; st=$?
              [ $st -eq 0 ] || { rm -f "${target:?}"; fail_hint $st; exit $st; }
+             chmod 600 "$target" 2>/dev/null || true
              case "$(head -c 12 "$target" 2>/dev/null | tr -d '\000')" in '{"ok":false'*) cat "$target" >&2; echo >&2; rm -f "${target:?}"; exit 1 ;; esac
              printf '{"ok":true,"path":%s,"bytes":%s}\n' "$(jstr "$target")" "$(wc -c < "$target" | tr -d ' ')" ;;
   cookies)   shift; popts "$@"; if [ -n "$DOMAIN" ]; then safe "$DOMAIN"; get "/cookies?domain=$DOMAIN"; else get "/cookies"; fi ;;
@@ -365,14 +369,17 @@ case "$1" in
                for part in request response meta; do
                  f=$part.txt; [ $part = meta ] && f=meta.json
                  wget -qO "$DIR/$f" --header "$H" "$BASE/history/$A1/$part" 2>"$ERRF" || { fail_hint $?; exit 1; }
+                 chmod 600 "$DIR/$f" 2>/dev/null || true
                done
                for part in request response; do
                  wget -qO "$DIR/$part.body" --header "$H" "$BASE/history/$A1/body/$part" 2>"$ERRF" || { fail_hint $?; exit 1; }
+                 chmod 600 "$DIR/$part.body" 2>/dev/null || true
                  [ -s "$DIR/$part.body" ] || rm -f "${DIR:?}/${part:?}.body"
                done
                printf '{"ok":true,"dir":%s}\n' "$(jstr "$DIR")"
              elif [ -n "$OUTF" ]; then
                { wget -qO- --header "$H" "$BASE/history/$A1/request" 2>"$ERRF" && printf '\n\n' && wget -qO- --header "$H" "$BASE/history/$A1/response" 2>"$ERRF"; } > "$OUTF" || { rm -f "${OUTF:?}"; fail_hint $?; exit 1; }
+               chmod 600 "$OUTF" 2>/dev/null || true
                printf '{"ok":true,"path":%s}\n' "$(jstr "$OUTF")"
              else die "usage: browserctl save <id> --dir <dir> | --out <file>"; fi ;;
   har)       shift; OUTF=; rest=
@@ -380,6 +387,7 @@ case "$1" in
              set -f; set -- $rest; set +f; hquery "$@"
              if [ -n "$OUTF" ]; then
                wget -qO "$OUTF" --header "$H" "$BASE/har?$Q" 2>"$ERRF" || { rm -f "${OUTF:?}"; fail_hint $?; exit 1; }
+               chmod 600 "$OUTF" 2>/dev/null || true
                printf '{"ok":true,"path":%s,"bytes":%s}\n' "$(jstr "$OUTF")" "$(wc -c < "$OUTF" | tr -d ' ')"
              else wget -qO- --header "$H" "$BASE/har?$Q" 2>"$ERRF" || { fail_hint $?; exit 1; }; echo; fi ;;
   clear)     case "${2:-all}" in cookies|cache|storage|all) auto "/clear" "{\"what\":\"${2:-all}\"}" ;; *) die "clear takes cookies|cache|storage|all" ;; esac ;;

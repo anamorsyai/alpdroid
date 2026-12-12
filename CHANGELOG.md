@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.8.2 — Backups you can trust, and a browser that keeps captures to itself
+
+- Backups no longer lose data quietly. A path or symlink target longer than the old 100-byte limit used to be cut short, which restored a file under a shorter name or a link pointing somewhere else; long paths now come back intact. Each file also keeps its own modification time instead of every file in the archive carrying the backup's timestamp, so tools that compare times (`make`, `git`, `apk`, `find -newer`) see the right thing after a restore.
+- A backup now fails loudly when it cannot read a directory: it names the path, says the archive was not written, and shows that on screen instead of only in a log. Previously it finished "successfully" with everything under that directory missing from it. If a backup refuses to run after this update, the message tells you which directory to fix.
+- Snapshots: two taken in the same second used to land on one file, with the second replacing the first. Both are kept now.
+- A restore that fails part way, such as on a damaged archive, no longer leaves a half-extracted copy of Alpine sitting in app storage.
+- Installing or updating Alpine now handles archives with paths longer than 100 bytes. The old extractor either placed such a file in the wrong directory or refused the archive.
+- Browser: with "no token needed on this phone" turned on, any other app on the phone could read captured traffic, cookies and the logged-in session through the control API, and attach to the DevTools port. Open access now covers only the liveness check and the CA certificate; everything else needs the token, which `browserctl` already carries. Captured evidence (saved pages, HAR files, screenshots) is no longer written world-readable: it is readable by you alone.
+- Browser: `cookies` without a domain now answers for the sites you have actually been using rather than the oldest ones it happened to see, and a full-page screenshot of a very tall page now says it cannot capture the whole thing instead of quietly returning a picture with the bottom cut off.
+
 ## 1.8.1 — Settings split, Arabic, snapshots, session recording
 
 - Settings is no longer one 5,000-line activity: each category builds its own screen from its own file, so a change to one screen can't break another. `MainActivity` is down to about 4,100 lines. No behaviour change.

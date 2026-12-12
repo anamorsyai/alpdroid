@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.widget.LinearLayout
 import android.widget.TextView
 import com.google.android.material.materialswitch.MaterialSwitch
+import java.io.File
 
 /**
  * Settings -> Sessions & Background, moved out of MainActivity as part of splitting its settings UI into one file per
@@ -204,6 +205,25 @@ internal fun MainActivity.buildSessionsCategory(panel: LinearLayout) {
             },
         )
 
+        panel.addView(sectionLabel("Session recording"))
+        panel.addView(
+            MaterialSwitch(this).apply {
+                text = "Record this session (.cast)"
+                setTextColor(0xFFD4D4D4.toInt())
+                isChecked = tabs.getOrNull(activeTabIndex)?.recorder != null
+                setOnCheckedChangeListener { _, checked ->
+                    val ok = if (checked) startRecordingActiveTab() else { stopRecordingActiveTab(); true }
+                    if (!ok) {
+                        isChecked = false
+                        android.widget.Toast.makeText(activity, "Couldn't start recording", android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                }
+            },
+        )
+        panel.addView(
+            devNote("Writes an asciicast v2 file (replay it with `asciinema play`) for the tab that is active when you turn this on. Files land in the app's AlpDroidRecordings folder, visible over USB, and the file is closed when the shell exits."),
+        )
+
         panel.addView(sectionLabel("Terminal memory"))
         panel.addView(
             pillButton().apply {
@@ -218,4 +238,21 @@ internal fun MainActivity.buildSessionsCategory(panel: LinearLayout) {
                 }
             },
         )
+}
+
+/** Starts recording the active tab's session. False when there is no tab or the file can't be created. */
+internal fun MainActivity.startRecordingActiveTab(): Boolean {
+    val tab = tabs.getOrNull(activeTabIndex) ?: return false
+    if (tab.recorder != null) return true
+    val file = File(TerminalRecorder.dir(this), "session-${tab.id}-${AlpineSnapshots.stamp()}.cast")
+    val rec = runCatching { TerminalRecorder.open(file, tab.emulator.cols, tab.emulator.rows) }.getOrNull() ?: return false
+    tab.recorder = rec
+    return true
+}
+
+internal fun MainActivity.stopRecordingActiveTab() {
+    val tab = tabs.getOrNull(activeTabIndex) ?: return
+    val rec = tab.recorder ?: return
+    tab.recorder = null
+    runCatching { rec.close() }
 }

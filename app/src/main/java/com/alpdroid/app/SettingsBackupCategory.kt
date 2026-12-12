@@ -211,11 +211,16 @@ internal fun MainActivity.takeAlpineSnapshot(panel: LinearLayout) {
     val destDir = AlpineSnapshots.dir(this)
     android.widget.Toast.makeText(this, "Taking a snapshot…", android.widget.Toast.LENGTH_SHORT).show()
     app.backupRestoreExecutor.execute {
-        val ok = runCatching { AlpineSnapshots.create(root, destDir) }.isSuccess
+        var failure: String? = null
+        val ok = runCatching { AlpineSnapshots.create(root, destDir) }
+            .onFailure { failure = it.message }
+            .isSuccess
         if (ok) runCatching { AlpineSnapshots.prune(destDir) }
         mainHandler.post {
             if (isFinishing || isDestroyed) return@post
-            android.widget.Toast.makeText(this, if (ok) "Snapshot saved" else "Snapshot failed", android.widget.Toast.LENGTH_SHORT).show()
+            // The reason when there is one: a snapshot that could not read a directory names it.
+            val text = if (ok) "Snapshot saved" else failure?.let { "Snapshot failed: $it" } ?: "Snapshot failed"
+            android.widget.Toast.makeText(this, text, if (ok) android.widget.Toast.LENGTH_SHORT else android.widget.Toast.LENGTH_LONG).show()
             buildBackupCategory(panel)
         }
     }

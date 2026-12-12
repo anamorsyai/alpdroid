@@ -72,7 +72,7 @@ internal fun MainActivity.buildNetworkCategory(panel: LinearLayout) {
         )
         panel.addView(
             pillButton().apply {
-                text = "Start SSH server (port $SSH_SERVER_PORT)"
+                text = "Start SSH server (port ${MainActivity.SSH_SERVER_PORT})"
                 setOnClickListener { confirmSshServer() }
             },
         )

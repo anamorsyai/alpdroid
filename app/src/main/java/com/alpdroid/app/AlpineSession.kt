@@ -171,9 +171,21 @@ object AlpineSession {
         return env
     }
 
-    /** The interactive shell wrapper: it never execs the shell, so its EXIT trap runs and reaps
-     *  any daemon a tool detached into the same process group. See startAlpine. */
-    private const val INTERACTIVE_COMMAND = "trap 'kill -9 -- -\\$\\$ 2>/dev/null' EXIT; /bin/sh -i"
+    /**
+     * The interactive guest command — just the shell, with no shell-side EXIT trap.
+     *
+     * An earlier version prepended `trap 'kill -9 -$$' EXIT` to kill whatever a tool left in the
+     * shell's process group. It never ran: the dollars were backslash-escaped, so the shell handed
+     * `kill` the literal two characters "$$" instead of a pid and every invocation failed silently.
+     * A version that did run would be worse than useless — proot and the shell share one process
+     * group (pty_bridge.c setsid()s the guest leader), so killing that group SIGKILLs proot itself,
+     * the process whose exit status this app reports, turning every clean exit into 137.
+     *
+     * The group is already reaped, safely, where it can be: pty_bridge.c SIGKILLs the whole guest
+     * process group when its child exits and when the tab is closed, and PtySession.destroy() scans
+     * /proc for the descendants before either of those.
+     */
+    internal const val INTERACTIVE_COMMAND = "/bin/sh -i"
 
     private fun startSystemShell(context: Context, bridge: File, rows: Int, cols: Int): PtySession {
         val env = mapOf(
@@ -202,15 +214,16 @@ object AlpineSession {
         val guestTmp = File(context.cacheDir, "guest-tmp").apply { mkdirs() }
         val prootScratch = File(context.cacheDir, "proot-scratch-plugin-${System.nanoTime()}").apply { mkdirs() }
         val storageRoot = StorageAccess.sharedStorageRoot()
-        // Same argv as an interactive tab, only the command differs — including the EXIT-trap
-        // process-group reaper, so detached daemons a plugin/shortcut spawns can't outlive destroy().
+        // Same argv as an interactive tab, only the command differs. No shell-side EXIT trap: see
+        // INTERACTIVE_COMMAND for why the one that used to be prepended here never worked and must
+        // not come back.
         val argv = buildAlpineArgv(
             prootPath = proot.absolutePath,
             rootPath = root.absolutePath,
             guestTmpPath = guestTmp.absolutePath,
             sharedStorage = if (StorageAccess.isGranted(context) && storageRoot.isDirectory) storageRoot.absolutePath else null,
             removableBinds = removableDriveBinds(context, root),
-            command = "trap 'kill -9 -- -\$\$ 2>/dev/null' EXIT; $command",
+            command = command,
         )
         val env = mapOf(
             "HOME" to "/root",

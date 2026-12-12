@@ -1,53 +1,31 @@
 package com.alpdroid.app
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
-import org.junit.Assume.assumeTrue
 import org.junit.Test
-import java.io.File
-import java.nio.file.Files
-import java.util.concurrent.TimeUnit
 
 /**
- * The guest shell's EXIT trap is the last line of defence against a daemon a tool started
- * (`python -m http.server &`, a background build) outliving the tab that started it. It is a shell
- * string, so nothing on the Kotlin side can type-check it: these tests run the real thing through
- * /bin/sh and check that a process left in the shell's own process group is actually gone once the
- * shell exits.
+ * The guest command used to be prefixed with a shell EXIT trap meant to kill whatever a tool left in
+ * the shell's process group. It never ran: the dollars were backslash-escaped, so the shell handed
+ * `kill` the literal two characters "$$" instead of a pid, and every invocation failed with "illegal
+ * pid". A version that did run would be worse — proot and the shell share one process group
+ * (pty_bridge.c setsid()s the guest leader), so killing that group SIGKILLs proot itself, the process
+ * whose exit status this app reports, turning every clean exit into 137.
  *
- * `setsid` puts the test's shell in its own session, so the process group the trap kills is that
- * shell's own and never the test JVM's.
+ * The group is reaped where it can be, in pty_bridge.c (on child exit and on tab close) and by
+ * PtySession.destroy()'s /proc scan. These tests pin the guest command as the plain shell and guard
+ * against the trap coming back.
  */
 class AlpineSessionExitTrapTest {
     @Test
-    fun theTrapKillsADaemonLeftInTheShellsProcessGroup() {
-        val setsid = listOf("/usr/bin/setsid", "/bin/setsid").map(::File).firstOrNull { it.canExecute() }
-        assumeTrue("setsid is needed to run the shell in its own process group", setsid != null)
-        val dir = Files.createTempDirectory("alpdroid-exit-trap").toFile()
-        val marker = File(dir, "daemon-alive")
-        // A daemon in the shell's own process group, then a normal exit — what closing a tab does.
-        val script = AlpineSession.EXIT_REAPER +
-            "( sleep 1; : > '" + marker.absolutePath + "' ) & exit 0"
-        val process = ProcessBuilder(setsid!!.absolutePath, "/bin/sh", "-c", script)
-            .redirectErrorStream(true)
-            .start()
-        assertTrue("the shell must exit on its own", process.waitFor(20, TimeUnit.SECONDS))
-        Thread.sleep(2500)
-        assertFalse(
-            "the EXIT trap must kill the daemon left in the shell's process group",
-            marker.exists(),
-        )
+    fun theInteractiveGuestCommandIsJustTheShell() {
+        assertEquals("/bin/sh -i", AlpineSession.INTERACTIVE_COMMAND)
     }
 
     @Test
-    fun theTrapPassesARealProcessIdToKill() {
-        // The bug this guards against: the dollars were written backslash-escaped, so the shell
-        // handed `kill` the literal two characters "$$" instead of a pid, every invocation failed
-        // with "illegal pid", and the trap silently did nothing at all.
-        val dollars = "" + '\$' + '\$'
-        assertTrue("the trap must use an unescaped \$\$", AlpineSession.EXIT_REAPER.contains("-$dollars"))
-        assertFalse("the trap must not escape the dollars", AlpineSession.EXIT_REAPER.contains("\\$dollars"))
-        // busybox/dash `kill` do not take "--" as an end-of-options marker; it was read as a pid.
-        assertFalse("kill must not be given a -- it cannot parse", AlpineSession.EXIT_REAPER.contains("-- "))
+    fun noShellTrapIsPrependedToTheGuestCommand() {
+        val command = AlpineSession.INTERACTIVE_COMMAND
+        assertFalse("a shell EXIT trap here never worked, and would kill proot", command.contains("trap"))
+        assertFalse("no process-group kill belongs in the guest command", command.contains("kill"))
     }
 }

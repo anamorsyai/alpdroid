@@ -2711,6 +2711,8 @@ class MainActivity : Activity() {
                     // keystrokes and Ctrl+C included — would freeze for good. Keep draining instead.
                     try {
                         tab.emulator.feed(buf, n)
+                        // Same chunk, same thread: a recording is the byte stream the emulator saw.
+                        tab.recorder?.output(buf, n)
                         // Not a direct `terminalView.onPtyOutput()` closure: this thread outlives any one
                         // MainActivity instance, so it goes through the tab's own callback instead, kept
                         // pointed at whichever Activity (and TerminalView) currently exists — see
@@ -2726,6 +2728,8 @@ class MainActivity : Activity() {
             // Why did it end? A session that ends by itself with a non-zero status was killed from outside
             // (137 = SIGKILL: Android's phantom-process killer or the low-memory killer; 143 = SIGTERM) —
             // say so, otherwise a server that "just died in the background" leaves no trace at all.
+            // A recording belongs to the session that produced it: finish the file when the shell ends.
+            tab.recorder?.let { rec -> runCatching { rec.close() }; tab.recorder = null }
             val code = if (tab.session.endedByUs) null else tab.session.exitCodeWithin(800)
             mainHandler.post {
                 if (code != null && code != 0 && tabs.contains(tab)) {

@@ -834,10 +834,10 @@ class MainActivity : Activity() {
 
 
 
-    private var pluginsPanelRef: LinearLayout? = null
+    internal var pluginsPanelRef: LinearLayout? = null
     private var pendingPluginExport: Plugins.Plugin? = null
 
-    private fun pickPluginFile() {
+    internal fun pickPluginFile() {
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = "*/*" // ".ad" has no registered MIME type, so no narrower filter would show it
@@ -882,7 +882,7 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun exportPluginFile(p: Plugins.Plugin) {
+    internal fun exportPluginFile(p: Plugins.Plugin) {
         pendingPluginExport = p
         val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
@@ -943,7 +943,7 @@ class MainActivity : Activity() {
         builder.show()
     }
 
-    private fun showPlugin(panel: LinearLayout, plugin: Plugins.Plugin) {
+    internal fun showPlugin(panel: LinearLayout, plugin: Plugins.Plugin) {
         panel.removeAllViews()
         stopPluginRun()
         panel.addView(pillButton().apply { text = "← All plugins"; setOnClickListener { fillPlugins(panel) } })
@@ -1625,7 +1625,7 @@ class MainActivity : Activity() {
 
     /** One rounded card: bold title, optional status chips, aligned key/value lines, optional
      *  usage bar (0..100). Values are selectable so an IP/DNS can be copied out. */
-    private fun devCard(
+    internal fun devCard(
         title: String,
         chips: List<Pair<String, Int>> = emptyList(),
         lines: List<Pair<String, String>> = emptyList(),

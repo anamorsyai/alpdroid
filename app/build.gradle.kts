@@ -33,8 +33,8 @@ android {
         applicationId = "com.alpdroid.app"
         minSdk = 24
         targetSdk = 36
-        versionCode = 127
-        versionName = "1.8.2"
+        versionCode = 128
+        versionName = "1.8.3"
 
         ndk {
             // Keep in sync with fetch_proot.py's ANDROID_ABI_TO_TERMUX_ARCH — no point building
@@ -157,5 +157,5 @@ dependencies {
 
     testImplementation("junit:junit:4.13.2")
     // Android's org.json is a stub in plain JVM unit tests; the real implementation lets PluginPackage be tested.
-    testImplementation("org.json:json:20240303")
+    testImplementation("org.json:json:20261213")
 }

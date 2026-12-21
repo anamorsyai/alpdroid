@@ -47,7 +47,12 @@ object FileOps {
 
     private fun copyRecursively(srcDir: File, dstDir: File) {
         dstDir.mkdirs()
-        srcDir.listFiles()?.forEach { child ->
+        // listFiles() == null means unreadable, not empty. Treating it as empty silently dropped
+        // the whole subtree from the copy — and move() then deleted the source. Fail loudly,
+        // naming the directory, the way the backup writer already does.
+        val children = srcDir.listFiles()
+            ?: throw IllegalStateException("cannot read directory \"${srcDir.path}\" — nothing was copied from it")
+        children.forEach { child ->
             val target = File(dstDir, child.name)
             when {
                 // File.isDirectory follows symlinks — without checking this first, a symlink back
@@ -157,7 +162,10 @@ object FileOps {
         // directory tends to be) used to see a non-empty listFiles(), skip the "write an empty
         // entry" branch, then skip every child in the loop too — disappearing from the zip
         // entirely instead of appearing as an (admittedly empty) folder.
-        val children = (dir.listFiles() ?: emptyArray()).filterNot { Files.isSymbolicLink(it.toPath()) }
+        // Unreadable is not empty: fail loudly instead of zipping a folder with its contents missing.
+        val listed = dir.listFiles()
+            ?: throw IllegalStateException("cannot read directory \"${dir.path}\" — it was not zipped")
+        val children = listed.filterNot { Files.isSymbolicLink(it.toPath()) }
         if (children.isEmpty()) {
             zos.putNextEntry(ZipEntry("$entryPrefix/"))
             zos.closeEntry()

@@ -77,7 +77,7 @@ class AlpBrowserApp : Application() {
      * WebView's DevTools lives on an abstract unix socket only this app can open; this relays it to a loopback TCP
      * port (token-gated) so a CDP client inside the proot shell can attach. See [CdpForwarder].
      */
-    val cdpForwarder by lazy { CdpForwarder(controlToken, ::openDevtoolsLink) }
+    val cdpForwarder by lazy { CdpForwarder(controlToken, ::openDevtoolsLink, ::openLocalAccess) }
 
     /** A new connection to the WebView's DevTools socket (used by the forwarder and by [cdpClient]). */
     private fun openDevtoolsLink(): CdpForwarder.Link {

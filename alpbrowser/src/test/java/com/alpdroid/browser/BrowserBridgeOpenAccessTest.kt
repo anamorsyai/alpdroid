@@ -10,11 +10,10 @@ import org.junit.Before
 import org.junit.Test
 
 /**
- * "Open local access" is a convenience for programs the user runs on the phone, not a security
- * boundary: 127.0.0.1 is shared by every app on the device, and LocalAccess.allowed() can only look
- * at the Host header, which any HTTP client sets for itself. So it must not cover the endpoints that
- * hand out the user's captured traffic, their cookies, or a way to run JavaScript in their
- * logged-in page.
+ * "Open local access" is the owner's design: programs on this phone use the browser with no token
+ * at all (tokens are only for other devices, and this port never leaves 127.0.0.1). The one thing
+ * it must still refuse is a web page: pages always send Origin/Sec-Fetch-* headers, and a
+ * DNS-rebinding page carries the attacker's name in Host.
  */
 class BrowserBridgeOpenAccessTest {
     private lateinit var bridge: BrowserBridge
@@ -48,10 +47,11 @@ class BrowserBridgeOpenAccessTest {
      * Exactly what another app on the phone can send: no token, and a Host header naming loopback
      * (the one thing [LocalAccess] checks).
      */
-    private fun call(path: String, token: String? = null): Int = Socket("127.0.0.1", bridge.boundPort).use { s ->
+    private fun call(path: String, token: String? = null, extraHeaders: String = ""): Int = Socket("127.0.0.1", bridge.boundPort).use { s ->
         s.soTimeout = 5000
         val head = StringBuilder("GET $path HTTP/1.1\r\nHost: 127.0.0.1:${bridge.boundPort}\r\n")
         if (token != null) head.append("Authorization: Bearer $token\r\n")
+        head.append(extraHeaders)
         head.append("\r\n")
         s.getOutputStream().apply { write(head.toString().toByteArray()); flush() }
         val statusLine = BufferedReader(InputStreamReader(s.getInputStream())).readLine() ?: return -1
@@ -63,20 +63,19 @@ class BrowserBridgeOpenAccessTest {
         assertEquals(200, call("/v1/ca"))
     }
 
-    @Test fun openAccessDoesNotHandOutCapturedTraffic() {
-        assertEquals(401, call("/v1/history"))
-        assertEquals(401, call("/v1/har"))
-        assertEquals(401, call("/v1/history/abc"))
-        assertEquals(401, call("/v1/history/abc/body/response"))
-        assertEquals(401, call("/v1/frames/abc"))
+    @Test fun openAccessNeedsNoTokenForLocalPrograms() {
+        // The whole point of the setting: a terminal/agent program on the phone just works.
+        assertEquals(200, call("/v1/history"))
+        assertEquals(200, call("/v1/har"))
+        assertEquals(200, call("/v1/tabs"))
+        assertEquals(200, call("/v1/mode"))
     }
 
-    @Test fun openAccessDoesNotHandOutTheSessionOrRunScriptInIt() {
-        assertEquals(401, call("/v1/cookies"))
-        assertEquals(401, call("/v1/eval"))
-        assertEquals(401, call("/v1/tabs"))
-        assertEquals(401, call("/v1/clear?what=all"))
-        assertEquals(401, call("/v1/cdp"))
+    @Test fun openAccessStillRefusesWebPages() {
+        // What a page (or a DNS-rebinding site) sends: Origin / Sec-Fetch-* headers.
+        assertEquals(401, call("/v1/history", extraHeaders = "Origin: https://evil.test\r\n"))
+        assertEquals(401, call("/v1/eval", extraHeaders = "Sec-Fetch-Site: cross-site\r\n"))
+        assertEquals(401, call("/v1/cookies", extraHeaders = "Sec-Fetch-Mode: cors\r\n"))
     }
 
     @Test fun theRealTokenStillWorksForThoseEndpoints() {

@@ -66,7 +66,7 @@ internal fun MainActivity.fillAgent(panel: LinearLayout) {
                 }
             },
         )
-        panel.addView(devNote("On by default: agents are told a browser exists and get the `browserctl` command to drive it. Switch off to hide AlpBrowser completely: the AGENTS.md note loses its browser section, `browserctl` and its token file are removed from the terminal, and agents only find the browser if you tell them yourself."))
+        panel.addView(devNote("Off by default: switch on and agents are told a browser exists and get the `browserctl` command to drive it. Off, AlpBrowser is hidden completely: the AGENTS.md note has no browser section, `browserctl` and its token file are not in the terminal, and agents only find the browser if you tell them yourself."))
         panel.addView(pillButton().apply { text = "Copy access token"; setOnClickListener {
             val clip = android.content.ClipData.newPlainText("token", settingsStore.agentToken)
             // A long-lived bearer token on the system clipboard is readable by any app —

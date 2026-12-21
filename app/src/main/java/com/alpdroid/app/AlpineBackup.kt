@@ -61,8 +61,10 @@ object AlpineBackup {
     }
 
     /** Live secrets that are regenerated at every session start — never copied into a backup that sits
-     *  in shared storage: the agent-API token, the LAN opencode-web password and the SSH server's root password. */
-    private val NEVER_BACKED_UP = setOf("etc/alpdroid/bridge", "root/.opencode-web.env", "etc/alpdroid/ssh_password")
+     *  in shared storage: the agent-API token, the LAN opencode-web password, the SSH server's root
+     *  password, and AlpBrowser's control token (etc/alpdroid/alpbrowser.env — full control of the
+     *  browser, and the token does not rotate by itself). */
+    private val NEVER_BACKED_UP = setOf("etc/alpdroid/bridge", "root/.opencode-web.env", "etc/alpdroid/ssh_password", "etc/alpdroid/alpbrowser.env")
 
     /** The entry's own modification time in seconds: from lstat when it was taken (it does not follow a symlink), else the file's. */
     private fun entryMtime(lstat: StructStat?, file: File): Long {

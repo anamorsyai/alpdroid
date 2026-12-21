@@ -122,12 +122,13 @@ class SettingsStore(context: Context) {
         get() = prefs.getBoolean(KEY_AGENT_CTX, true)
         set(value) = prefs.edit().putBoolean(KEY_AGENT_CTX, value).apply()
 
-    /** On by default: the agent (a) is told about AlpBrowser in the AGENTS.md/CLAUDE.md note and
-     *  (b) gets the `browserctl` command plus its env file (token + ports). Off, nothing in the
-     *  environment mentions AlpBrowser at all — no note section, no browserctl, no env file — so
-     *  an agent only learns of the browser when the user says so. */
+    /** Off by default: when on, the agent (a) is told about AlpBrowser in the AGENTS.md/CLAUDE.md
+     *  note and (b) gets the `browserctl` command plus its env file (token + ports). Off (the
+     *  default), nothing in the environment mentions AlpBrowser at all — no note section, no
+     *  browserctl, no env file — so an agent only learns of the browser when the user says so.
+     *  A saved choice is kept either way; only the fresh-install default is off. */
     var agentBrowserAware: Boolean
-        get() = prefs.getBoolean(KEY_AGENT_BROWSER, true)
+        get() = prefs.getBoolean(KEY_AGENT_BROWSER, false)
         set(value) = prefs.edit().putBoolean(KEY_AGENT_BROWSER, value).apply()
 
     /** Whether the control API may hand the stored GitHub token to programs in the terminal. */

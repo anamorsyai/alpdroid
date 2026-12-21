@@ -1,8 +1,17 @@
 version: 2
 updates:
-  # Only the GitHub Actions used by the workflows. App libraries (Gradle) are bumped by hand together
-  # with compileSdk and a device test: newer androidx/Material releases need a newer SDK than we build with.
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: monthly
+  # Gradle libraries too: BouncyCastle (the TLS-MITM CA engine) and org.json (parses
+  # attacker-influenced JSON in AlpBrowser) sat on 2024 versions with known CVEs because
+  # nothing was watching them. Grouped monthly so it is one reviewable PR, not a flood.
+  - package-ecosystem: gradle
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      gradle-dependencies:
+        patterns:
+          - "*"

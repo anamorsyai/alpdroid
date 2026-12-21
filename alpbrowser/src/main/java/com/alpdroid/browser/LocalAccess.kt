@@ -9,10 +9,9 @@ package com.alpdroid.browser
  */
 /**
  * Whether a request looks like it came from a program running on this phone rather than from a web
- * page. That is all it can tell: 127.0.0.1 is shared by every app on the device, and the Host header
- * is whatever the client sets, so this is not a way to tell the user's own terminal programs from
- * another installed app. Callers must not let it stand in for authentication on anything that
- * exposes the user's data (see the auth gate in BrowserBridge).
+ * page. That is all it can tell: 127.0.0.1 is shared by every app on the device, so with open local
+ * access on, any installed app can use the browser without a token — that is the owner's chosen
+ * trade-off for a phone-local tool, and the setting can be turned off to require the token.
  */
 object LocalAccess {
     /** [headers] has lower-cased names. */

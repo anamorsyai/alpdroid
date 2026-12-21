@@ -15,6 +15,9 @@ internal fun MainActivity.buildBackupCategory(panel: LinearLayout) {
     // The Activity, captured so lambdas below can reach it (an extension function has no
     // `this@MainActivity` label, and inside `apply { }` `this` is the widget).
     val activity = this
+        // Refresh paths (snapshot taken/deleted/restore failed) call this directly on the same
+        // panel; without clearing, the whole screen was appended again each time.
+        panel.removeAllViews()
         panel.addView(sectionLabel("Backup"))
         panel.addView(guideLink("Backup & restore"))
         panel.addView(
@@ -118,8 +121,15 @@ internal fun MainActivity.buildBackupCategory(panel: LinearLayout) {
                 pillButton().apply {
                     text = "Delete this snapshot"
                     setOnClickListener {
-                        AlpineSnapshots.delete(snapshot.file)
-                        buildBackupCategory(panel)
+                        com.google.android.material.dialog.MaterialAlertDialogBuilder(activity)
+                            .setTitle("Delete ${snapshot.file.name}?")
+                            .setMessage("The snapshot is deleted for good. Your current Alpine installation is not touched.")
+                            .setPositiveButton("Delete") { _, _ ->
+                                AlpineSnapshots.delete(snapshot.file)
+                                buildBackupCategory(panel)
+                            }
+                            .setNegativeButton("Cancel", null)
+                            .show()
                     }
                 },
             )

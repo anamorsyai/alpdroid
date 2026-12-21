@@ -54,6 +54,9 @@ android {
             // notices collide the same way across transitive deps; pick one.
             excludes += "/META-INF/versions/9/OSGI-INF/MANIFEST.MF"
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
+            // BouncyCastle 1.8x jars each also ship META-INF/LICENSE.md (and NOTICE.md).
+            excludes += "/META-INF/LICENSE.md"
+            excludes += "/META-INF/NOTICE.md"
         }
     }
     compileOptions {

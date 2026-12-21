@@ -119,6 +119,14 @@ android {
         jniLibs {
             useLegacyPackaging = true
         }
+        resources {
+            // BouncyCastle jars each ship identical license/notice files; the merger
+            // refuses duplicates (see alpbrowser's packaging block).
+            excludes += "/META-INF/LICENSE.md"
+            excludes += "/META-INF/NOTICE.md"
+            excludes += "/META-INF/versions/9/OSGI-INF/MANIFEST.MF"
+            excludes += "/META-INF/{AL2.0,LGPL2.1}"
+        }
     }
 
     afterEvaluate {

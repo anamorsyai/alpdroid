@@ -67,8 +67,9 @@ class BrowserBridgeOpenAccessTest {
         // The whole point of the setting: a terminal/agent program on the phone just works.
         assertEquals(200, call("/v1/history"))
         assertEquals(200, call("/v1/har"))
-        assertEquals(200, call("/v1/tabs"))
         assertEquals(200, call("/v1/mode"))
+        // /v1/tabs has no tabs host in this test (404), but it must not be an auth refusal.
+        assertEquals(404, call("/v1/tabs"))
     }
 
     @Test fun openAccessStillRefusesWebPages() {

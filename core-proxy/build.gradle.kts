@@ -23,8 +23,8 @@ java {
 
 dependencies {
     testImplementation("org.jetbrains.kotlin:kotlin-test")
-    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.8.1")
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.8.1")
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.11.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0")
     // BouncyCastle for the TLS-MITM certificate authority (key generation, X.509 building).
     // Pure JVM, no Android dependency — keeps core-proxy's build-anywhere property intact.
     implementation("org.bouncycastle:bcprov-jdk18on:1.87")

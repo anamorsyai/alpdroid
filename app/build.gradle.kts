@@ -152,16 +152,16 @@ android {
 }
 
 dependencies {
-    implementation("androidx.core:core-ktx:1.13.1")
+    implementation("androidx.core:core-ktx:1.20.0")
     // Material 3 components (buttons, dialogs, chips, switches, color/shape theming) for the
     // redesign — the app previously used only plain platform widgets (Button, AlertDialog,
     // Switch) with hand-rolled coloring.
-    implementation("com.google.android.material:material:1.12.0")
+    implementation("com.google.android.material:material:1.14.0")
     // The official splash-screen API, backported down to this app's minSdk — a real system
     // splash (not a fake "splash Activity" that just delays showing the real UI) with an
     // animated-vector icon entrance on API 31+, falling back to the same icon shown statically
     // (no animation) on everything below that, which is the library's own documented behavior.
-    implementation("androidx.core:core-splashscreen:1.0.1")
+    implementation("androidx.core:core-splashscreen:1.2.0")
 
     testImplementation("junit:junit:4.13.2")
     // Android's org.json is a stub in plain JVM unit tests; the real implementation lets PluginPackage be tested.

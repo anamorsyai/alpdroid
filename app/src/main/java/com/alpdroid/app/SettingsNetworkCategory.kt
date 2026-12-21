@@ -40,6 +40,12 @@ internal fun MainActivity.buildNetworkCategory(panel: LinearLayout) {
                 setOnClickListener { if (ocRunning) openOpencodeInBrowser() else confirmOpencodeWeb() }
             },
         )
+        if (ocRunning) panel.addView(
+            pillButton().apply {
+                text = "opencode page stuck on Loading? Reset it"
+                setOnClickListener { openOpencodeReset() }
+            },
+        )
         panel.addView(
             MaterialSwitch(this).apply {
                 text = "Allow other devices on the Wi-Fi to use it"

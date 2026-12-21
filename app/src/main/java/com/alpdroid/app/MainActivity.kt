@@ -1365,12 +1365,32 @@ class MainActivity : Activity() {
         awaitOpencodeReady(lan, noLogin, serverPort, password, auto, 120)
     }
 
-    /** Opens the web page in the phone's browser: plain when the login-free proxy is up, otherwise already signed in. */
+    /**
+     * Opens the web page in the phone's browser, already signed in. The `?auth_token=` link is used even
+     * when the login-free proxy is up: since opencode 2.6 the web UI pairs by token (cookies are gone)
+     * and stores it, so handing it the token directly keeps its own auth state in step with the proxy's
+     * injection instead of leaving it tokenless with a stale stored sign-in. The page strips the
+     * parameter from the address bar as soon as it reads it.
+     */
     internal fun openOpencodeInBrowser() {
         hideSettingsSheet()
-        val url = if (OpencodeWeb.proxy != null) "http://127.0.0.1:${OpencodeWeb.PORT}/"
-        else OpencodeWeb.loginUrl("127.0.0.1", OpencodeWeb.PORT, settingsStore.opencodeWebPassword)
+        val url = OpencodeWeb.loginUrl("127.0.0.1", OpencodeWeb.PORT, settingsStore.opencodeWebPassword)
         runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+            .onFailure { android.widget.Toast.makeText(this, "No browser available", android.widget.Toast.LENGTH_SHORT).show() }
+    }
+
+    /**
+     * Opens the front door's reset page in the browser: clears the old web UI's service worker, caches
+     * and stored sign-in for 127.0.0.1:4096, then reopens opencode signed in. The fix for a page stuck
+     * on Loading after an opencode update replaced its web UI.
+     */
+    internal fun openOpencodeReset() {
+        hideSettingsSheet()
+        if (OpencodeWeb.proxy == null) {
+            android.widget.Toast.makeText(this, "Start opencode web with \"No login on this phone\" on first", android.widget.Toast.LENGTH_LONG).show()
+            return
+        }
+        runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("http://127.0.0.1:${OpencodeWeb.PORT}/__alpdroid/reset"))) }
             .onFailure { android.widget.Toast.makeText(this, "No browser available", android.widget.Toast.LENGTH_SHORT).show() }
     }
 

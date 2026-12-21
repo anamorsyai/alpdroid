@@ -120,8 +120,17 @@ class LocalAuthProxy(
                 head = readHead(client.getInputStream()) ?: run { runCatching { client.close() }; return }
                 client.soTimeout = 0
             }
-            runCatching { client.keepAlive = true } // a peer that vanished without saying goodbye is eventually noticed
-            upstream = Socket().apply { connect(InetSocketAddress("127.0.0.1", upstreamPort), 3000); keepAlive = true }
+            if (head != null && isResetRequest(head, bound())) {
+                // The browser-side reset page, served by the front door itself (see resetPage).
+                runCatching {
+                    client.getOutputStream().write(resetPage())
+                    client.getOutputStream().flush()
+                    client.close()
+                }
+                return
+            }
+            runCatching { client.keepAlive = true; client.tcpNoDelay = true } // a peer that vanished without saying goodbye is eventually noticed
+            upstream = Socket().apply { connect(InetSocketAddress("127.0.0.1", upstreamPort), 3000); keepAlive = true; tcpNoDelay = true }
             if (head != null) upstream.getOutputStream().write(rewriteHead(head, bound()))
             else if (firstByte >= 0) upstream.getOutputStream().write(firstByte)
             val up = upstream
@@ -154,9 +163,62 @@ class LocalAuthProxy(
 
     private fun bound(): Int = if (listenPort == 0) boundPort else listenPort
 
+    /**
+     * True for `GET /__alpdroid/reset` from this phone's browser (same same-origin checks as the login
+     * injection). After an opencode update replaces its web UI wholesale (2.6 did: SolidJS -> a WASM
+     * app), a browser can be left with the old UI's service worker, caches and stored sign-in mixed
+     * with the new assets, and the page sits on Loading forever. The reset page unregisters the
+     * service worker, drops the caches and stored sign-in for this origin, then reopens opencode
+     * already signed in — sessions themselves live on the server and are untouched.
+     */
+    internal fun isResetRequest(head: ByteArray, port: Int): Boolean {
+        val end = indexOfBlankLine(head)
+        if (end < 0) return false
+        val lines = String(head, 0, end, Charsets.ISO_8859_1).split("\r\n")
+        val requestLine = lines.firstOrNull() ?: return false
+        if (!requestLine.startsWith("GET /__alpdroid/reset ") && !requestLine.startsWith("GET /__alpdroid/reset?")) return false
+        val headers = lines.drop(1).filter { ':' in it }.associate { it.substringBefore(':').trim().lowercase() to it.substringAfter(':').trim() }
+        val hostOk = headers["host"] in setOf("127.0.0.1:$port", "localhost:$port")
+        val origin = headers["origin"]
+        val originOk = origin == null || origin in setOf("http://127.0.0.1:$port", "http://localhost:$port")
+        val fetchSite = headers["sec-fetch-site"]
+        val siteOk = fetchSite == null || fetchSite == "same-origin" || fetchSite == "none"
+        return hostOk && originOk && siteOk
+    }
+
+    /** The reset page itself: clears this origin's service worker, caches and storage, then reopens opencode signed in. */
+    internal fun resetPage(): ByteArray {
+        val token = java.net.URLEncoder.encode(authHeader.removePrefix("Basic "), "UTF-8")
+        val html = """<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Resetting opencode web…</title></head><body style="font-family:system-ui;padding:2rem">
+<p>Clearing the old opencode web page data and reopening…</p>
+<script>
+(async () => {
+  try {
+    if (navigator.serviceWorker) {
+      const regs = await navigator.serviceWorker.getRegistrations();
+      await Promise.all(regs.map(r => r.unregister().catch(() => false)));
+    }
+  } catch (e) {}
+  try {
+    if (window.caches) {
+      const keys = await caches.keys();
+      await Promise.all(keys.map(k => caches.delete(k).catch(() => false)));
+    }
+  } catch (e) {}
+  try { sessionStorage.clear(); } catch (e) {}
+  try { localStorage.clear(); } catch (e) {}
+  location.replace('/?auth_token=$token');
+})();
+</script></body></html>"""
+        val body = html.toByteArray(Charsets.UTF_8)
+        val head = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: ${body.size}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"
+        return head.toByteArray(Charsets.ISO_8859_1) + body
+    }
+
     /** Copies [from] to [to] until either side ends, then shuts the destination's output so the peer sees the end. */
     private fun pipe(from: InputStream, to: Socket, onData: (() -> Unit)? = null) {
-        val buf = ByteArray(16 * 1024)
+        val buf = ByteArray(64 * 1024) // the 2.6 web UI streams a ~35 MB WASM bundle through here
         try {
             while (true) {
                 val n = from.read(buf)

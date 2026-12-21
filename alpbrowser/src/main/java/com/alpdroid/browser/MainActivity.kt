@@ -89,7 +89,7 @@ private fun ControlInfoDialog(app: AlpBrowserApp, onDismiss: () -> Unit) {
         appendLine("Proxy:        127.0.0.1:${AlpBrowserApp.PROXY_PORT}")
         appendLine("Token:        ${app.controlToken}")
         if (app.openLocalAccess()) {
-            appendLine("              Open local access covers only `ping` and `ca`; everything else, and DevTools, needs this token.")
+            appendLine("              Open local access is on: programs on this phone need no token (web pages are refused).")
         }
         appendLine()
         appendLine("From the AlpDroid agent (inside Alpine):")

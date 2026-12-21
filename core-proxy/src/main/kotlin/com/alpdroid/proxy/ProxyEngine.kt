@@ -627,7 +627,7 @@ class ProxyEngine(
 
     /**
      * Runs the request interceptor, bounded in time. Returns true when the interceptor
-     * failed (threw, or did not answer within 30s) — the caller answers 502 and records
+     * failed (threw, or did not answer within the timeout) — the caller answers 502 and records
      * the drop. A hanging or crashing interceptor must never stall the proxy thread, or
      * silently forward traffic it was supposed to inspect. Cancellation still propagates.
      */
@@ -774,8 +774,10 @@ class ProxyEngine(
         const val BODY_BUFFER_CAP = 25 * 1024 * 1024
         const val MAX_CONNECTIONS = 256
         const val CONNECT_TIMEOUT_MS = 10_000
-        /** How long an interceptor (breakpoint) may hold one message before the proxy answers 502. */
-        const val INTERCEPT_TIMEOUT_MS = 30_000L
+        /** How long an interceptor (breakpoint) may hold one message before the proxy answers 502.
+         *  Must stay above the controller's 60 s hold TTL (which auto-forwards): at 30 s a hold the
+         *  user/agent was still thinking about died as a 502 before the TTL could forward it. */
+        const val INTERCEPT_TIMEOUT_MS = 75_000L
         /** A peer that goes silent this long mid-message is dropped instead of pinning a thread and socket forever. */
         const val IDLE_TIMEOUT_MS = 60_000
         /** How long an idle keep-alive tunnel is held (it pins a thread while it waits for the next request). */

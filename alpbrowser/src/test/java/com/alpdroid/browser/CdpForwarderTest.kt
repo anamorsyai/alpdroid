@@ -79,9 +79,8 @@ class CdpForwarderTest {
     }
 
     @Test fun `a request with no token is refused before it reaches DevTools`() {
-        // What another app on the phone can send: no token, Host: 127.0.0.1, no origin headers. This
-        // port never accepted anything else (the "open local access" setting deliberately does not
-        // apply here), so the upstream must not even be contacted.
+        // Open local access is off in this forwarder (the default), so no token means refused and
+        // the upstream must not even be contacted.
         val seen = ArrayList<String>()
         val f = forwarder(fakeDevtools(seen))
         assertTrue(get(f.port, "/json/version").startsWith("HTTP/1.1 401"))
@@ -124,6 +123,16 @@ class CdpForwarderTest {
             assertEquals("echo:ping", String(buf, 0, n))
         }
         assertEquals("GET /devtools/page/1 HTTP/1.1", seen.single())
+    }
+
+    @Test fun `open local access needs no token for local programs but refuses web pages`() {
+        val seen = ArrayList<String>()
+        val devtools = fakeDevtools(seen)
+        val f = CdpForwarder(token, { val s = Socket("127.0.0.1", devtools.localPort); CdpForwarder.Link(s.getInputStream(), s.getOutputStream(), { s.close() }) }, openAccess = { true })
+        f.start(0); forwarders += f
+        assertTrue(get(f.port, "/json/version").startsWith("HTTP/1.1 200"))
+        assertTrue(get(f.port, "/json/version", "Origin: https://evil.test\r\n").startsWith("HTTP/1.1 401"))
+        assertTrue(get(f.port, "/json/version", "Sec-Fetch-Mode: cors\r\n").startsWith("HTTP/1.1 401"))
     }
 
     @Test fun `when DevTools is not available the client is told how to turn it on`() {

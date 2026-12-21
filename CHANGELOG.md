@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.8.3 — OpenCode 2.6 web, quieter defaults, open local access restored
+
+- **opencode web with opencode 2.6**: the new web UI pairs by token (cookies are gone) and is a ~35 MB WASM app. "Open in browser" now always opens the signed-in `?auth_token=` link, even through the no-login front door, so the page's own auth state matches the proxy's. If the page sits on Loading after an opencode update replaced its UI, Settings → Network & SSH now has **"opencode page stuck on Loading? Reset it"** — it clears the old UI's service worker, caches and stored sign-in for 127.0.0.1:4096 and reopens opencode signed in (sessions live on the server and are untouched). The restart watchdog now probes the authenticated API, not just the page shell, and the front door streams the big WASM bundle with larger buffers.
+- **Agents no longer hear about AlpBrowser by default.** "Let agents use AlpBrowser (browserctl)" is off on a fresh install: no browser section in the AGENTS.md note, no `browserctl` in the terminal, until you switch it on. A saved choice is kept. (The opencode web auto-start switch was already off by default; it only auto-starts after you turn it on.)
+- **Browser: open local access is open again** (AlpBrowser 0.6.16). 1.8.2 narrowed "no token needed on this phone" to the liveness check and the CA certificate, which contradicted the setting, its label, and the agent note. With the setting on, programs on the phone — terminal, agent, Playwright, DevTools — use AlpBrowser with no token, while web pages are still refused; turn it off to require the token everywhere. Intercept holds now live long enough to be resolved (the proxy gave up at 30 s, before the 60 s auto-forward).
+- **Backups no longer carry AlpBrowser's control token** (`etc/alpdroid/alpbrowser.env` joins the never-backed-up list). The Backup & Storage screen no longer duplicates itself after taking/deleting a snapshot, and deleting a snapshot asks first.
+- **File manager**: copying, moving or zipping a folder it cannot read now fails loudly naming the folder, instead of silently leaving its contents out (a move could then delete the original).
+- **`alpctl devices` works**, and `alpctl github` / the git credential helper keep working when no screen is open.
+- Dependencies: BouncyCastle 1.78.1 → 1.87 and org.json 20240303 → 20261213, and Dependabot now watches Gradle as well as GitHub Actions.
+
 ## 1.8.2 — Backups you can trust, and a browser that keeps captures to itself
 
 - Backups no longer lose data quietly. A path or symlink target longer than the old 100-byte limit used to be cut short, which restored a file under a shorter name or a link pointing somewhere else; long paths now come back intact. Each file also keeps its own modification time instead of every file in the archive carrying the backup's timestamp, so tools that compare times (`make`, `git`, `apk`, `find -newer`) see the right thing after a restore.

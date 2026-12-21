@@ -16,8 +16,8 @@ android {
         applicationId = "com.alpdroid.browser"
         minSdk = 26 // androidx.webkit.ProxyController + WebView interception
         targetSdk = 36
-        versionCode = 27
-        versionName = "0.6.15"
+        versionCode = 28
+        versionName = "0.6.16"
     }
 
     // Release signing mirrors :app — from the ALPDROID_* CI environment when present, else unsigned.
@@ -54,6 +54,9 @@ android {
             // notices collide the same way across transitive deps; pick one.
             excludes += "/META-INF/versions/9/OSGI-INF/MANIFEST.MF"
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
+            // BouncyCastle 1.8x jars each also ship META-INF/LICENSE.md (and NOTICE.md).
+            excludes += "/META-INF/LICENSE.md"
+            excludes += "/META-INF/NOTICE.md"
         }
     }
     compileOptions {
@@ -82,11 +85,11 @@ dependencies {
     implementation("androidx.compose.material:material-icons-extended")
 
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
-    implementation("org.json:json:20240303")
+    implementation("org.json:json:20261213")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
 
     testImplementation("junit:junit:4.13.2")
-    testImplementation("org.json:json:20240303")
+    testImplementation("org.json:json:20261213")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.8.1")
 }

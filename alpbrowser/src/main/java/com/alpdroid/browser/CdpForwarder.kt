@@ -16,16 +16,17 @@ import java.util.concurrent.TimeUnit
  * only exposes DevTools on an abstract unix socket that a shell inside proot cannot open, so this listens on
  * 127.0.0.1 and relays to it ([connectUpstream]), including WebSocket upgrades, which is what Puppeteer/Playwright use.
  *
- * Never reachable without the control token: either `Authorization: Bearer <token>`, or the token as the first path
+ * With "Open local access" on (the default, the owner's design: no token needed on this phone), a local
+ * program reaches DevTools with no token; web pages are still refused by [LocalAccess]. With it off, the
+ * control token is required: either `Authorization: Bearer <token>`, or the token as the first path
  * segment (`/<token>/json/version`, `/<token>/devtools/page/<id>`), which is stripped before the request is relayed.
- * "Open local access" deliberately does not apply to this port: that setting cannot tell the user's own programs from
- * any other app on the phone, and everything here is the user's live, logged-in browser.
  * The latter exists because CDP clients connect to a URL and cannot always add headers; the `/json` answers are
  * rewritten so the WebSocket URLs they list carry the token too.
  */
 class CdpForwarder(
     private val token: String,
     private val connectUpstream: () -> Link,
+    private val openAccess: () -> Boolean = { false },
 ) {
     /** An open connection to DevTools and how to close it. */
     class Link(val input: InputStream, val output: OutputStream, val close: () -> Unit = {})
@@ -108,13 +109,14 @@ class CdpForwarder(
         val bearer = h("Authorization")?.removePrefix("Bearer ")?.trim()
         val prefix = "/$token"
         val firstSegment = path.removePrefix("/").substringBefore('/').substringBefore('?')
-        // The token, always. "Open local access" does not apply here: it cannot tell a program the user
-        // runs from any other app on the phone (see LocalAccess), and everything reachable through this
-        // port is the user's live, logged-in browser. It used to skip the token when that setting was
-        // on, which handed any installed app the whole DevTools surface.
+        // Open local access on: a program on this phone needs no token (web pages are refused by
+        // LocalAccess — they always send Origin/Sec-Fetch-*). Off: the token, as a bearer header or
+        // as the first path segment.
+        val headerMap = headers.associate { it.first.lowercase() to it.second }
         val authed = when {
             bearer != null && tokenOk(bearer) -> true
             tokenOk(firstSegment) -> { path = path.removePrefix(prefix).ifEmpty { "/" }; true }
+            openAccess() && LocalAccess.allowed(headerMap) -> true
             else -> false
         }
         if (!authed) return reply(cout, 401, "unauthorized: use the URL printed by `browserctl cdp`")

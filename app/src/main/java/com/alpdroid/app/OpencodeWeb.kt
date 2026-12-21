@@ -79,7 +79,10 @@ object OpencodeWeb {
             // Is the server still ANSWERING? The process can stay alive while its web server hangs (stuck event loop, a leaked
             // handle) — nothing ever exits, so the restart loop alone never notices. A request to it that gets no HTTP status
             // four times in a row (about a minute) means it is stuck. Needs nc (busybox has it); without it there is no check.
-            append("probe() { printf 'GET / HTTP/1.0\\r\\n\\r\\n' | nc -w 4 127.0.0.1 $port 2>/dev/null | head -n 1 | grep -q '^HTTP/'; }; ")
+            // Probe a protected API path with the login, not just the page shell: since opencode 2.6 the
+            // shell is a static WASM bundle that can answer while the API side is wedged.
+            append("OC_TOKEN=\$(printf %s \"\$OPENCODE_SERVER_USERNAME:\$OPENCODE_SERVER_PASSWORD\" | base64); ")
+            append("probe() { printf 'GET /api/session HTTP/1.0\\r\\nAuthorization: Basic %s\\r\\n\\r\\n' \"\$OC_TOKEN\" | nc -w 4 127.0.0.1 $port 2>/dev/null | head -n 1 | grep -q '^HTTP/'; }; ")
             append("command -v nc >/dev/null 2>&1 && wd=1 || wd=0; ")
             append("while :; do ")
             append("t0=\$(date +%s); hung=0; bad=0; tick=0; ")

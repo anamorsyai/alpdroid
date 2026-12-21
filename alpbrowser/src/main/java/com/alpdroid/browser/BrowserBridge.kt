@@ -165,21 +165,19 @@ class BrowserBridge(
             val path = if (qIdx >= 0) rawPath.substring(0, qIdx) else rawPath
             val query = if (qIdx >= 0) parseQuery(rawPath.substring(qIdx + 1)) else emptyMap()
 
-            // Token: Bearer header or ?token=. Constant-time-ish compare.
+            // Token: Bearer <token> or ?token=<token>. Constant-time-ish compare.
             //
-            // "Open local access" is a convenience for programs the user runs on the phone, and it
-            // cannot be a security boundary: 127.0.0.1 is shared by every app on the device (see the
-            // worker-pool comment above) and LocalAccess.allowed() can only look at the Host header,
-            // which any HTTP client sets for itself. So it covers just the two endpoints that give
-            // nothing away, /ping and /ca. It used to bypass the token for everything, which meant any
-            // installed app could read every captured request, response body and cookie through
-            // /history, /har and /cookies, or run JavaScript in the user's logged-in page through
-            // /eval, with no token at all. browserctl always has the real token in
-            // /etc/alpdroid/alpbrowser.env, so the agent is unaffected.
+            // "Open local access" (on by default) is the owner's stated design: programs on this
+            // phone — the terminal, an agent, Playwright — use the browser with no token or
+            // password at all; tokens are only for other devices, and this port never leaves
+            // 127.0.0.1. What keeps web pages out is LocalAccess.allowed(): a page (including a
+            // DNS-rebinding one) always sends Origin/Sec-Fetch-* headers and carries the
+            // attacker's name in Host, so it is refused even with open access on. Turn the
+            // setting off and every request needs the token, which browserctl already carries
+            // in /etc/alpdroid/alpbrowser.env.
             val presented = authHeader?.removePrefix("Bearer ")?.trim() ?: query["token"] ?: ""
-            val openRoute = path == "/v1/ping" || path == "/v1/ca"
-            if (!tokenOk(presented) && !(openRoute && openAccess() && LocalAccess.allowed(hdrs))) {
-                respond(sock.getOutputStream(), 401, error("unauthorized: pass the token from /etc/alpdroid/alpbrowser.env (open local access covers only /ping and /ca)"))
+            if (!tokenOk(presented) && !(openAccess() && LocalAccess.allowed(hdrs))) {
+                respond(sock.getOutputStream(), 401, error("unauthorized: pass the token from /etc/alpdroid/alpbrowser.env, or turn on Open local access in AlpBrowser"))
                 return
             }
 

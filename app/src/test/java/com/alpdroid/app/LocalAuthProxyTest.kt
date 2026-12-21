@@ -117,6 +117,22 @@ class LocalAuthProxyTest {
         assertFalse(auth("Host: 127.0.0.1:4096", "Origin: http://127.0.0.1:4096", "Origin: http://evil.example"))
     }
 
+    @Test fun theResetPageIsServedByTheProxyItselfAndOnlySameOrigin() {
+        val proxy = LocalAuthProxy(4096, 4097, false, "opencode", "secret")
+        fun reset(vararg extra: String): Boolean {
+            val head = ("GET /__alpdroid/reset HTTP/1.1\r\nHost: 127.0.0.1:4096\r\n" + extra.joinToString("") { "$it\r\n" } + "\r\n").toByteArray()
+            return proxy.isResetRequest(head, 4096)
+        }
+        assertTrue(reset())
+        assertTrue(reset("Sec-Fetch-Site: none"))
+        assertFalse(reset("Sec-Fetch-Site: cross-site"))
+        assertFalse(reset("Origin: http://evil.example"))
+        val normal = "GET / HTTP/1.1\r\nHost: 127.0.0.1:4096\r\n\r\n".toByteArray()
+        assertFalse(proxy.isResetRequest(normal, 4096))
+        val page = String(proxy.resetPage(), Charsets.UTF_8)
+        assertTrue(page, page.startsWith("HTTP/1.1 200") && page.contains("getRegistrations") && page.contains("caches.delete") && page.contains("auth_token="))
+    }
+
     @Test fun aClientThatSendsNothingIsDroppedAndTheProxyKeepsServing() {
         val heads = LinkedBlockingQueue<List<String>>()
         val p = startProxy(upstream(heads).localPort)
